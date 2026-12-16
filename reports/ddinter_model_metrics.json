@@ -1,0 +1,65 @@
+{
+  "model": "DDInter severity classification baseline",
+  "dataset": "DDInter",
+  "labels": [
+    "Major",
+    "Moderate",
+    "Minor"
+  ],
+  "unknown_records_excluded": true,
+  "conflicting_pairs_excluded": true,
+  "train_records": 104337,
+  "test_records": 26085,
+  "accuracy": 0.7825953613187656,
+  "macro_f1": 0.6838231364810974,
+  "classification_report": {
+    "Major": {
+      "precision": 0.634327313453731,
+      "recall": 0.8417239457551551,
+      "f1-score": 0.7234552131566342,
+      "support": 5383.0
+    },
+    "Minor": {
+      "precision": 0.3322175732217573,
+      "recall": 0.8712509144111192,
+      "f1-score": 0.4810177705977383,
+      "support": 1367.0
+    },
+    "Moderate": {
+      "precision": 0.9566972716025265,
+      "recall": 0.7598655288337213,
+      "f1-score": 0.8469964256889196,
+      "support": 19335.0
+    },
+    "accuracy": 0.7825953613187656,
+    "macro avg": {
+      "precision": 0.641080719426005,
+      "recall": 0.8242801296666652,
+      "f1-score": 0.6838231364810974,
+      "support": 26085.0
+    },
+    "weighted avg": {
+      "precision": 0.8574455471478024,
+      "recall": 0.7825953613187656,
+      "f1-score": 0.8023226603613008,
+      "support": 26085.0
+    }
+  },
+  "confusion_matrix": [
+    [
+      4531,
+      536,
+      316
+    ],
+    [
+      2565,
+      14692,
+      2078
+    ],
+    [
+      47,
+      129,
+      1191
+    ]
+  ]
+}
