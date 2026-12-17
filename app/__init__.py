@@ -1,7 +1,7 @@
 import os
 import hmac
 from pathlib import Path
-from flask import Flask, jsonify, request, session
+from flask import Flask, abort, jsonify, request, send_from_directory, session
 from dotenv import load_dotenv
 
 from app.services.database import init_app as init_database
@@ -66,13 +66,34 @@ def create_app():
     app.register_blueprint(doctor_bp, url_prefix="/api/doctor")
     app.register_blueprint(doctor_ai_bp, url_prefix="/api/doctor/ai")
 
+    frontend_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+
     @app.get("/")
     def home():
+        if (frontend_dist / "index.html").is_file():
+            return send_from_directory(frontend_dist, "index.html")
         return jsonify({
             "project": "HN-MediGuard",
             "description": "AI Medical Management and Medication Safety System",
             "status": "running"
         })
+
+    @app.get("/assets/<path:filename>")
+    def frontend_assets(filename):
+        if not (frontend_dist / "assets" / filename).is_file():
+            abort(404)
+        return send_from_directory(frontend_dist / "assets", filename)
+
+    @app.get("/<path:frontend_path>")
+    def frontend_routes(frontend_path):
+        if frontend_path.startswith("api/") or frontend_path in {"health", "db-health"}:
+            abort(404)
+        requested_file = frontend_dist / frontend_path
+        if requested_file.is_file():
+            return send_from_directory(frontend_dist, frontend_path)
+        if (frontend_dist / "index.html").is_file():
+            return send_from_directory(frontend_dist, "index.html")
+        abort(404)
 
     @app.get("/health")
     def health():
