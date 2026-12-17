@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import {
   Activity, AlertTriangle, Bot, CheckCircle2, ClipboardList, FileText,
-  HeartPulse, LayoutDashboard, LogOut, Pill, ShieldCheck, Stethoscope,
+  HeartPulse, LayoutDashboard, LogOut, ShieldCheck, Stethoscope,
   Upload, Users, UserRound, Send, RefreshCw, Menu, X, UserPlus
 } from 'lucide-react'
 
