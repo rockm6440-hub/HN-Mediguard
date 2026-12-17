@@ -7,7 +7,7 @@ class PatientAssistant:
         assessment = patient_record.get("assessment", {})
         if isinstance(assessment, dict):
             nested = assessment.get("assessment", {})
-            source = nested if isinstance(nested, dict) else assessment
+            source = nested if isinstance(nested, dict) and nested else assessment
             for item in source.get("medications", []) or []:
                 if isinstance(item, dict):
                     entries.append(item)
@@ -36,7 +36,7 @@ class PatientAssistant:
         question = original_question.casefold()
         assessment = patient_record.get("assessment", {})
         nested = assessment.get("assessment", {}) if isinstance(assessment, dict) else {}
-        clinical = nested if isinstance(nested, dict) else assessment
+        clinical = nested if isinstance(nested, dict) and nested else assessment
         findings = clinical.get("findings", []) if isinstance(clinical, dict) else []
         medicines = self._medicine_entries(patient_record)
         names = [item.get("medicine_name") or item.get("name") for item in medicines]
