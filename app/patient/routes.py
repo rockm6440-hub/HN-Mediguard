@@ -119,7 +119,8 @@ def records():
 
     rows = get_db().execute("""
         SELECT id, record_type, filename,
-               review_status, created_at
+               review_status, created_at,
+               (storage_name IS NOT NULL) AS has_original_file
         FROM medical_records
         WHERE patient_id = ?
         ORDER BY created_at DESC
