@@ -62,8 +62,12 @@ CREATE TABLE IF NOT EXISTS medication_assessments (
 CREATE TABLE IF NOT EXISTS audit_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     actor_id INTEGER REFERENCES users(id),
+    actor_role TEXT,
     action TEXT NOT NULL,
     target_id INTEGER,
+    target_type TEXT,
+    details TEXT,
+    ip_address TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -122,6 +126,23 @@ def init_db():
         if column not in existing_columns:
             db.execute(
                 f"ALTER TABLE medical_records "
+                f"ADD COLUMN {column} {definition}"
+            )
+
+    audit_columns = {
+        row["name"]
+        for row in db.execute("PRAGMA table_info(audit_logs)").fetchall()
+    }
+    audit_migrations = {
+        "actor_role": "TEXT",
+        "target_type": "TEXT",
+        "details": "TEXT",
+        "ip_address": "TEXT"
+    }
+    for column, definition in audit_migrations.items():
+        if column not in audit_columns:
+            db.execute(
+                f"ALTER TABLE audit_logs "
                 f"ADD COLUMN {column} {definition}"
             )
 

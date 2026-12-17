@@ -101,6 +101,9 @@ class AdminFlowTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             session["user_id"] = self.admin_id
             session["role"] = "admin"
+            session["_csrf_token"] = "test-csrf-token"
+
+        self.csrf_headers = {"X-CSRF-Token": "test-csrf-token"}
 
     def test_pending_doctors_list(self):
         response = self.client.get("/api/admin/doctors/pending")
@@ -121,7 +124,8 @@ class AdminFlowTests(unittest.TestCase):
     def test_approve_doctor(self):
         response = self.client.post(
             f"/api/admin/doctors/{self.doctor_id}/decision",
-            json={"decision": "approved"}
+            json={"decision": "approved"},
+            headers=self.csrf_headers
         )
         self.assertEqual(response.status_code, 200)
 
@@ -142,7 +146,8 @@ class AdminFlowTests(unittest.TestCase):
     def test_reject_patient(self):
         response = self.client.post(
             f"/api/admin/patients/{self.patient_id}/decision",
-            json={"decision": "rejected"}
+            json={"decision": "rejected"},
+            headers=self.csrf_headers
         )
         self.assertEqual(response.status_code, 200)
 
@@ -156,7 +161,8 @@ class AdminFlowTests(unittest.TestCase):
     def test_invalid_decision_rejected(self):
         response = self.client.post(
             f"/api/admin/patients/{self.patient_id}/decision",
-            json={"decision": "maybe"}
+            json={"decision": "maybe"},
+            headers=self.csrf_headers
         )
         self.assertEqual(response.status_code, 400)
 
@@ -166,7 +172,8 @@ class AdminFlowTests(unittest.TestCase):
             json={
                 "doctor_id": self.doctor_id,
                 "patient_id": self.patient_id
-            }
+            },
+            headers=self.csrf_headers
         )
         self.assertEqual(response.status_code, 400)
 
@@ -188,7 +195,8 @@ class AdminFlowTests(unittest.TestCase):
             json={
                 "doctor_id": self.doctor_id,
                 "patient_id": self.patient_id
-            }
+            },
+            headers=self.csrf_headers
         )
         self.assertEqual(response.status_code, 201)
 
@@ -210,6 +218,34 @@ class AdminFlowTests(unittest.TestCase):
             session["role"] = "patient"
 
         response = self.client.get("/api/admin/patients")
+        self.assertEqual(response.status_code, 403)
+
+    def test_admin_status_and_system_monitoring(self):
+        response = self.client.post(
+            f"/api/admin/users/{self.patient_id}/status",
+            json={"status": "suspended"},
+            headers=self.csrf_headers
+        )
+        self.assertEqual(response.status_code, 200)
+
+        status = self.client.get("/api/admin/system-status")
+        self.assertEqual(status.status_code, 200)
+        self.assertIn("audit_events", status.get_json())
+
+        logs = self.client.get("/api/admin/audit-logs")
+        self.assertEqual(logs.status_code, 200)
+        self.assertTrue(logs.get_json())
+
+    def test_admin_action_requires_csrf_token(self):
+        with self.client.session_transaction() as session:
+            session.clear()
+            session["user_id"] = self.admin_id
+            session["role"] = "admin"
+
+        response = self.client.post(
+            f"/api/admin/users/{self.patient_id}/status",
+            json={"status": "suspended"}
+        )
         self.assertEqual(response.status_code, 403)
 
 

@@ -2,6 +2,7 @@
 from flask import Blueprint, request, jsonify, session
 
 from app.services.database import get_db
+from app.services.audit import audit_event
 
 admin_bp = Blueprint("admin", __name__)
 
@@ -114,14 +115,11 @@ def process_decision(user_id, role):
             WHERE id = ?
         """, (new_status, user_id))
 
-        db.execute("""
-            INSERT INTO audit_logs (actor_id, action, target_id)
-            VALUES (?, ?, ?)
-        """, (
-            session["user_id"],
+        audit_event(
             f"{role}_{decision}",
-            user_id
-        ))
+            target_id=user_id,
+            target_type="user"
+        )
 
         db.commit()
 
@@ -246,6 +244,104 @@ def list_assignments():
         JOIN users d ON d.id = a.doctor_id
         JOIN users p ON p.id = a.patient_id
         ORDER BY a.created_at DESC
+    """).fetchall()
+
+    return jsonify([dict(row) for row in rows])
+
+
+@admin_bp.post("/users/<int:user_id>/status")
+def set_user_status(user_id):
+    if not require_admin():
+        return jsonify({"error": "Admin access required"}), 403
+
+    status = (request.get_json(silent=True) or {}).get("status")
+    if status not in {"active", "suspended"}:
+        return jsonify({
+            "error": "Status must be active or suspended"
+        }), 400
+
+    db = get_db()
+    user = db.execute("""
+        SELECT u.id, u.role, u.account_status,
+               d.approval_status
+        FROM users u
+        LEFT JOIN doctor_profiles d ON d.user_id = u.id
+        WHERE u.id = ?
+    """, (user_id,)).fetchone()
+
+    if not user:
+        return jsonify({"error": "User not found"}), 404
+    if user["role"] == "admin":
+        return jsonify({"error": "Administrator status cannot be changed"}), 400
+    if status == "active" and (
+        user["role"] == "doctor"
+        and user["approval_status"] != "approved"
+    ):
+        return jsonify({
+            "error": "A doctor must be approved before activation"
+        }), 400
+
+    db.execute(
+        "UPDATE users SET account_status = ? WHERE id = ?",
+        (status, user_id)
+    )
+    audit_event(
+        f"user_{status}",
+        target_id=user_id,
+        target_type="user"
+    )
+    db.commit()
+
+    return jsonify({
+        "message": "User status updated",
+        "user_id": user_id,
+        "account_status": status
+    })
+
+
+@admin_bp.get("/system-status")
+def system_status():
+    if not require_admin():
+        return jsonify({"error": "Admin access required"}), 403
+
+    db = get_db()
+    counts = {
+        "users": db.execute("SELECT COUNT(*) FROM users").fetchone()[0],
+        "patients": db.execute(
+            "SELECT COUNT(*) FROM users WHERE role = 'patient'"
+        ).fetchone()[0],
+        "doctors": db.execute(
+            "SELECT COUNT(*) FROM users WHERE role = 'doctor'"
+        ).fetchone()[0],
+        "pending_accounts": db.execute(
+            "SELECT COUNT(*) FROM users WHERE account_status = 'pending'"
+        ).fetchone()[0],
+        "medical_records": db.execute(
+            "SELECT COUNT(*) FROM medical_records"
+        ).fetchone()[0],
+        "medication_assessments": db.execute(
+            "SELECT COUNT(*) FROM medication_assessments"
+        ).fetchone()[0],
+        "audit_events": db.execute(
+            "SELECT COUNT(*) FROM audit_logs"
+        ).fetchone()[0]
+    }
+    return jsonify(counts)
+
+
+@admin_bp.get("/audit-logs")
+def audit_logs():
+    if not require_admin():
+        return jsonify({"error": "Admin access required"}), 403
+
+    rows = get_db().execute("""
+        SELECT l.id, l.actor_id, l.actor_role, l.action,
+               l.target_id, l.target_type, l.details,
+               l.created_at, u.full_name AS actor_name
+        FROM audit_logs l
+        LEFT JOIN users u ON u.id = l.actor_id
+        ORDER BY l.created_at DESC, l.id DESC
+        LIMIT 100
     """).fetchall()
 
     return jsonify([dict(row) for row in rows])
