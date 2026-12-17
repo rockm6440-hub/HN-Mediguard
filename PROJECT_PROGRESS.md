@@ -21,14 +21,14 @@ Build a multimodal medical-management and medication-safety decision-support sys
 | Structured medicine extraction | Implemented; accuracy evaluation pending |
 | RxNorm normalization and DDInter interaction engine | Implemented; clinical benchmark evaluation pending |
 | Allergy and unresolved-medicine flags | Implemented |
-| Doctor assigned-patient medication assessment | Implemented |
+| Doctor assigned-patient medication assessment | Implemented with OpenFDA, DailyMed and MedlinePlus evidence in the response |
 | Doctor record viewing, review notes and audit events | Implemented |
 | Patient record-grounded conversational assistant | Implemented as deterministic intent-based assistant |
 | Patient medicine education | Added local MedlinePlus/OpenFDA/DailyMed reference retrieval |
 | Dosage explanation | Shows extracted prescription details and may append general product-label references; not individualized dose calculation |
 | Disease identification | Reports documented conditions only; no symptom-based diagnosis |
 | Visualization and explainability | Implemented; clinical usefulness review pending |
-| CI workflow | Added; latest run must finish successfully |
+| CI workflow | Added for backend tests, frontend lint and frontend production build; latest run must finish successfully |
 | Submission README and safety/validation documentation | Added |
 | Independent clinical validation | Not completed |
 
@@ -71,7 +71,10 @@ Passing software tests is not clinical validation. Before real-world clinical us
 ### 2026-12-17
 - Added patient-assistant retrieval of local medicine education evidence from MedlinePlus and label evidence from OpenFDA/DailyMed.
 - Added cautious general product-label context to dosage explanations while retaining extracted prescription instructions as the only patient-record dosage details.
-- Added tests for evidence-grounded medicine education and ambiguous medicine questions.
+- Added tests for evidence-grounded medicine education, ambiguous medicine questions and doctor evidence aggregation.
+- Added general medicine reference evidence to doctor medication assessments.
+- Replaced the predictable Flask development session-secret fallback with a random per-process fallback; deployments must configure a persistent SECRET_KEY.
+- Added frontend lint to the CI workflow.
 - Added GitHub Actions workflow for backend tests and frontend production build.
 - Replaced the short README with architecture, setup, test, dataset and limitation documentation.
 - Added clinical safety and validation requirements.
