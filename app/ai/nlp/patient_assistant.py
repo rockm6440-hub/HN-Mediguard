@@ -300,7 +300,16 @@ class PatientAssistant:
             "warning", "warnings", "explain", "tell me about", "what does",
             "how does", "purpose of"
         )
-        if any(term in lowered for term in education_intents) and medicines:
+        non_education_intents = (
+            "dose", "dosage", "how much", "frequency", "how often",
+            "interaction", "interact", "together", "combination",
+            "disease", "diagnos", "condition", "illness", "allergy", "allergic"
+        )
+        if (
+            any(term in lowered for term in education_intents)
+            and not any(term in lowered for term in non_education_intents)
+            and medicines
+        ):
             return self._medicine_education(question, medicines)
 
         if any(word in lowered for word in ("interaction", "interact", "together", "combination")):
