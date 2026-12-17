@@ -12,6 +12,123 @@ class PatientAssistant:
         "Confirm decisions with a qualified clinician or pharmacist."
     )
 
+    def __init__(self):
+        # Load reference datasets only when a patient asks an educational question.
+        self._evidence_services = None
+
+    def _get_evidence_services(self):
+        if self._evidence_services is None:
+            from app.ai.drug_information.label_evidence import OpenFDALabelEvidence
+            from app.ai.drug_information.dailymed_evidence import DailyMedEvidence
+            from app.ai.drug_information.medlineplus_evidence import MedlinePlusEvidence
+
+            self._evidence_services = (
+                OpenFDALabelEvidence(),
+                DailyMedEvidence(),
+                MedlinePlusEvidence()
+            )
+        return self._evidence_services
+
+    @staticmethod
+    def _evidence_text(value, limit=900):
+        if isinstance(value, (list, tuple)):
+            value = " ".join(str(item) for item in value if item)
+        if isinstance(value, dict):
+            value = " ".join(str(item) for item in value.values() if item)
+        return " ".join(str(value or "").split())[:limit]
+
+    def _medicine_education(self, question, medicines):
+        names = [
+            item.get("medicine_name") or item.get("name")
+            for item in medicines
+        ]
+        lowered = question.casefold()
+        matched = next(
+            (name for name in names if name and name.casefold() in lowered),
+            None
+        )
+        if not matched and len(names) == 1:
+            matched = names[0]
+        if not matched:
+            return self._reply(
+                "Please specify which medicine in your saved list you want to understand: "
+                + ", ".join(name for name in names if name)
+                + ". I will use the available reference information and distinguish it "
+                "from your personal prescription.",
+                "Patient medication list", "medicine_clarification"
+            )
+
+        try:
+            openfda, dailymed, medlineplus = self._get_evidence_services()
+            labels = openfda.search(matched, limit=2)
+            daily_labels = dailymed.search(matched, limit=1)
+            education = medlineplus.search(matched, limit=2)
+        except (OSError, ValueError, TypeError):
+            labels, daily_labels, education = [], [], []
+
+        parts = [f"Reference information for {matched}:"]
+        sources = []
+
+        for item in education:
+            summary = self._evidence_text(item.get("summary"), 1200)
+            if summary:
+                parts.append("Patient education (MedlinePlus): " + summary)
+                sources.append(item.get("url") or "MedlinePlus")
+
+        for item in labels:
+            sections = item.get("sections") or {}
+            for key, heading in (
+                ("indications_and_usage", "FDA label — indications"),
+                ("warnings", "FDA label — warnings"),
+                ("do_not_use", "FDA label — do not use")
+            ):
+                text = self._evidence_text(sections.get(key), 700)
+                if text:
+                    parts.append(heading + ": " + text)
+            if item.get("effective_time"):
+                sources.append(
+                    "openFDA label " + str(item["label_id"])
+                    + " (effective " + str(item["effective_time"]) + ")"
+                )
+
+        for item in daily_labels:
+            title = self._evidence_text(item.get("label_title"), 180)
+            if title:
+                sources.append("DailyMed: " + title)
+            sections = item.get("sections") or []
+            relevant = [
+                self._evidence_text(section.get("text"), 600)
+                for section in sections
+                if isinstance(section, dict)
+                and any(term in str(section.get("code", "")).lower()
+                        for term in ("34067", "34068"))
+            ]
+            if relevant:
+                parts.append("DailyMed label reference: " + " ".join(relevant[:1]))
+
+        if len(parts) == 1:
+            parts.append(
+                "I could not find a sufficiently matched reference entry in the "
+                "available local datasets. This does not mean the medicine has no "
+                "warnings or known uses. Ask your pharmacist or clinician for the "
+                "current official product information."
+            )
+        else:
+            parts.append(
+                "These are general reference sources, not a personalized diagnosis "
+                "or instruction to start, stop, or change treatment. Check the exact "
+                "product, strength and formulation with your pharmacist or clinician."
+            )
+
+        if sources:
+            parts.append("Sources: " + "; ".join(dict.fromkeys(sources)) + ".")
+
+        return self._reply(
+            " ".join(parts),
+            "MedlinePlus, openFDA and DailyMed local reference datasets",
+            "medicine_education"
+        )
+
     @staticmethod
     def _as_list(value):
         if isinstance(value, str):
@@ -143,6 +260,14 @@ class PatientAssistant:
                 "with your care team."
             )
             return self._reply(answer, "Patient profile", "allergies")
+
+        education_intents = (
+            "what is", "what are", "used for", "side effect", "side effects",
+            "warning", "warnings", "explain", "tell me about", "what does",
+            "how does", "purpose of"
+        )
+        if any(term in lowered for term in education_intents) and medicines:
+            return self._medicine_education(question, medicines)
 
         if any(word in lowered for word in ("interaction", "interact", "together", "combination")):
             result = self._interaction_data(assessment)
