@@ -61,3 +61,58 @@ def test_assistant_escalates_emergency_symptoms():
     result = PatientAssistant().answer("I have severe chest pain", {})
     assert result["response_type"] == "urgent_escalation"
     assert "emergency" in result["answer"].lower()
+
+
+
+def test_assistant_uses_reference_evidence_for_medicine_education():
+    class FakeOpenFDA:
+        def search(self, medicine, limit=5):
+            return [{
+                "label_id": "label-123",
+                "effective_time": "20260101",
+                "sections": {
+                    "indications_and_usage": "Used with diet and exercise to improve blood sugar control.",
+                    "warnings": "Review kidney function with a clinician."
+                }
+            }]
+
+    class FakeDailyMed:
+        def search(self, medicine, limit=5):
+            return []
+
+    class FakeMedlinePlus:
+        def search(self, medicine, limit=5):
+            return [{
+                "summary": "Metformin is used to treat type 2 diabetes.",
+                "url": "https://medlineplus.gov/druginfo/meds/a696005.html"
+            }]
+
+    assistant = PatientAssistant()
+    assistant._evidence_services = (
+        FakeOpenFDA(), FakeDailyMed(), FakeMedlinePlus()
+    )
+    result = assistant.answer(
+        "What is Metformin used for?",
+        {"records": [{"document": {"medicines": [
+            {"medicine_name": "Metformin"}
+        ]}}]}
+    )
+
+    assert result["response_type"] == "medicine_education"
+    assert "type 2 diabetes" in result["answer"]
+    assert "blood sugar control" in result["answer"]
+    assert "kidney function" in result["answer"]
+    assert "medlineplus.gov" in result["answer"]
+
+
+def test_assistant_asks_which_medicine_when_education_question_is_ambiguous():
+    result = PatientAssistant().answer(
+        "Tell me about this medicine",
+        {"records": [{"document": {"medicines": [
+            {"medicine_name": "Metformin"},
+            {"medicine_name": "Atorvastatin"}
+        ]}}]}
+    )
+    assert result["response_type"] == "medicine_clarification"
+    assert "Metformin" in result["answer"]
+    assert "Atorvastatin" in result["answer"]
