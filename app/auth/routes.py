@@ -1,10 +1,25 @@
 
+import secrets
+import re
+
 from flask import Blueprint, request, jsonify, session
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from app.services.database import get_db
+from app.services.audit import audit_event
 
 auth_bp = Blueprint("auth", __name__)
+
+
+def issue_csrf_token():
+    token = secrets.token_urlsafe(32)
+    session["_csrf_token"] = token
+    return token
+
+
+@auth_bp.get("/csrf")
+def csrf_token():
+    return jsonify({"csrf_token": issue_csrf_token()}), 200
 
 
 @auth_bp.post("/register")
@@ -19,9 +34,22 @@ def register():
     specialization = str(data.get("specialization", "")).strip()
     license_number = str(data.get("license_number", "")).strip()
 
-    if not name or not email or len(password) < 10:
+    if (
+        not name
+        or len(name) > 100
+        or not email
+        or len(email) > 254
+        or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email)
+        or len(password) < 10
+        or len(password) > 128
+    ):
         return jsonify({
-            "error": "Name, email and a password of at least 10 characters are required"
+            "error": "Provide a valid name/email and a password of 10-128 characters"
+        }), 400
+
+    if len(specialization) > 200 or len(license_number) > 100:
+        return jsonify({
+            "error": "Specialization or license number is too long"
         }), 400
 
     if role not in {"patient", "doctor"}:
@@ -64,6 +92,13 @@ def register():
                 (user_id, specialization, license_number)
             )
 
+        db.commit()
+        audit_event(
+            "account_registered",
+            actor_id=user_id,
+            target_id=user_id,
+            target_type="user"
+        )
         db.commit()
 
         return jsonify({
@@ -128,9 +163,19 @@ def login():
     session["user_id"] = user["id"]
     session["role"] = user["role"]
     session.permanent = True
+    csrf_token = issue_csrf_token()
+    audit_event(
+        "user_login",
+        actor_id=user["id"],
+        target_id=user["id"],
+        target_type="user"
+    )
+    db = get_db()
+    db.commit()
 
     return jsonify({
         "message": "Login successful",
+        "csrf_token": csrf_token,
         "user": {
             "id": user["id"],
             "full_name": user["full_name"],
@@ -142,8 +187,13 @@ def login():
 
 @auth_bp.post("/logout")
 def logout():
+    audit_event("user_logout", target_type="user")
+    get_db().commit()
     session.clear()
-    return jsonify({"message": "Logged out successfully"}), 200
+    return jsonify({
+        "message": "Logged out successfully",
+        "csrf_token": issue_csrf_token()
+    }), 200
 
 
 @auth_bp.get("/me")

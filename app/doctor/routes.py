@@ -6,6 +6,7 @@ from pathlib import Path
 from flask import Blueprint, request, jsonify, session, current_app, send_file
 
 from app.services.database import get_db
+from app.services.audit import audit_event
 
 doctor_bp = Blueprint("doctor", __name__)
 
@@ -304,14 +305,11 @@ def review_record(record_id):
             VALUES (?, ?, ?, ?)
         """, (record_id, session["user_id"], decision, notes.strip()))
 
-        db.execute("""
-            INSERT INTO audit_logs (actor_id, action, target_id)
-            VALUES (?, ?, ?)
-        """, (
-            session["user_id"],
+        audit_event(
             "medical_record_" + decision,
-            record_id
-        ))
+            target_id=record_id,
+            target_type="medical_record"
+        )
 
         db.commit()
 

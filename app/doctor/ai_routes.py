@@ -4,6 +4,7 @@ import json
 from flask import Blueprint, request, jsonify, session
 
 from app.services.database import get_db
+from app.services.audit import audit_event
 from app.ai.assessment.engine import MedicationAssessmentEngine
 from app.ai.visualization.dashboard import MedicationDashboard
 from app.ai.drug_information.label_evidence import OpenFDALabelEvidence
@@ -167,14 +168,11 @@ def assess_prescription(patient_id):
             VALUES (?, ?, 1)
         """, (patient_id, json.dumps(result, default=str)))
 
-        db.execute("""
-            INSERT INTO audit_logs (actor_id, action, target_id)
-            VALUES (?, ?, ?)
-        """, (
-            session["user_id"],
+        audit_event(
             "doctor_medication_assessment",
-            patient_id
-        ))
+            target_id=patient_id,
+            target_type="patient"
+        )
 
         db.commit()
 

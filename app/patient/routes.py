@@ -4,6 +4,8 @@ import json
 from flask import Blueprint, request, jsonify, session
 
 from app.services.database import get_db
+from app.services.audit import audit_event
+from app.services.audit import audit_event
 from app.ai.nlp.patient_assistant import PatientAssistant
 
 patient_bp = Blueprint("patient", __name__)
@@ -84,6 +86,13 @@ def update_profile():
 
         values[field] = value
 
+    if values["date_of_birth"] and len(values["date_of_birth"]) > 10:
+        return jsonify({"error": "date_of_birth is too long"}), 400
+    if values["allergies"] and len(values["allergies"]) > 2000:
+        return jsonify({"error": "allergies is too long"}), 400
+    if values["medical_history"] and len(values["medical_history"]) > 5000:
+        return jsonify({"error": "medical_history is too long"}), 400
+
     try:
         db.execute("""
             UPDATE patient_profiles
@@ -98,10 +107,11 @@ def update_profile():
             session["user_id"]
         ))
 
-        db.execute("""
-            INSERT INTO audit_logs (actor_id, action, target_id)
-            VALUES (?, 'patient_profile_updated', ?)
-        """, (session["user_id"], session["user_id"]))
+        audit_event(
+            "patient_profile_updated",
+            target_id=session["user_id"],
+            target_type="patient_profile"
+        )
 
         db.commit()
 
@@ -150,6 +160,55 @@ def record_details(record_id):
     )
 
     return jsonify(result)
+
+
+@patient_bp.post("/records/<int:record_id>/verify-extraction")
+def verify_extraction(record_id):
+    if not require_patient():
+        return jsonify({"error": "Active patient access required"}), 403
+
+    data = request.get_json(silent=True) or {}
+    confirmed = data.get("confirmed")
+    notes = data.get("notes", "")
+
+    if confirmed is not True:
+        return jsonify({
+            "error": "confirmed must be true after reviewing the extracted text"
+        }), 400
+    if not isinstance(notes, str) or len(notes) > 1000:
+        return jsonify({
+            "error": "Review notes must be text up to 1000 characters"
+        }), 400
+
+    db = get_db()
+    record = db.execute("""
+        SELECT id
+        FROM medical_records
+        WHERE id = ? AND patient_id = ?
+    """, (record_id, session["user_id"])).fetchone()
+
+    if not record:
+        return jsonify({"error": "Medical record not found"}), 404
+
+    db.execute("""
+        UPDATE medical_records
+        SET review_status = 'patient_verified',
+            review_notes = ?,
+            reviewed_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+    """, (notes.strip(), record_id))
+    audit_event(
+        "patient_extraction_verified",
+        target_id=record_id,
+        target_type="medical_record"
+    )
+    db.commit()
+
+    return jsonify({
+        "message": "Extracted information marked as reviewed",
+        "record_id": record_id,
+        "review_status": "patient_verified"
+    })
 
 
 @patient_bp.get("/assessments")
