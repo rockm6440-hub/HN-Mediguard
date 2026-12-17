@@ -21,9 +21,16 @@ class MedicationAssessmentEngine:
 
         normalization = interaction_result["normalization_results"]
 
+        raw_allergies = patient.get("allergies", [])
+        if isinstance(raw_allergies, str):
+            raw_allergies = [
+                item.strip() for item in raw_allergies.split(",")
+                if item.strip()
+            ]
         allergies = {
             str(item).strip().casefold()
-            for item in patient.get("allergies", [])
+            for item in raw_allergies
+            if str(item).strip()
         }
 
         findings = []
