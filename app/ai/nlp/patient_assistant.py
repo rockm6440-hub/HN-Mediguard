@@ -1,8 +1,27 @@
+"""Patient-facing conversational explanations grounded only in saved records.
+
+This is deterministic clinical decision support, not a diagnostic or prescribing system.
+"""
+
 class PatientAssistant:
-    """Local, record-grounded assistant for explaining saved patient information."""
+    """Explain saved patient information with explicit uncertainty and safety limits."""
+
+    DISCLAIMER = (
+        "This is an information and medication-safety support tool, not a diagnosis "
+        "or prescription. Do not start, stop, or change a medicine based on this reply. "
+        "Confirm decisions with a qualified clinician or pharmacist."
+    )
 
     @staticmethod
-    def _medicine_entries(patient_record):
+    def _as_list(value):
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        if isinstance(value, (list, tuple, set)):
+            return [item for item in value if item]
+        return []
+
+    @classmethod
+    def _medicine_entries(cls, patient_record):
         entries = []
         assessment = patient_record.get("assessment", {})
         if isinstance(assessment, dict):
@@ -16,6 +35,7 @@ class PatientAssistant:
             for item in assessment.get("combined_medications", []) or []:
                 if isinstance(item, str):
                     entries.append({"medicine_name": item})
+
         for record in patient_record.get("records", []) or []:
             if not isinstance(record, dict):
                 continue
@@ -24,77 +44,217 @@ class PatientAssistant:
                 for item in document.get("medicines", []) or []:
                     if isinstance(item, dict):
                         entries.append(item)
+            for item in record.get("medicines", []) or []:
+                if isinstance(item, dict):
+                    entries.append(item)
+
         unique = {}
         for item in entries:
             name = item.get("medicine_name") or item.get("name")
             if isinstance(name, str) and name.strip():
-                unique[name.strip().casefold()] = item
+                unique.setdefault(name.strip().casefold(), item)
         return list(unique.values())
 
+    @staticmethod
+    def _interaction_data(assessment):
+        if not isinstance(assessment, dict):
+            return {}
+        candidates = [assessment]
+        if isinstance(assessment.get("assessment"), dict):
+            candidates.append(assessment["assessment"])
+        for candidate in candidates:
+            result = candidate.get("interaction_assessment")
+            if isinstance(result, dict):
+                return result
+        return {}
+
+    @classmethod
+    def _documented_conditions(cls, patient_record):
+        conditions = []
+        history = patient_record.get("medical_history")
+        if isinstance(history, str) and history.strip():
+            conditions.append(history.strip())
+        for record in patient_record.get("records", []) or []:
+            if not isinstance(record, dict):
+                continue
+            clinical = record.get("clinical_information", {})
+            if isinstance(clinical, dict):
+                conditions.extend(cls._as_list(clinical.get("condition")))
+            nested = record.get("assessment", {})
+            if isinstance(nested, dict):
+                clinical = nested.get("clinical_information", {})
+                if isinstance(clinical, dict):
+                    conditions.extend(cls._as_list(clinical.get("condition")))
+        return list(dict.fromkeys(item for item in conditions if isinstance(item, str)))
+
+    @staticmethod
+    def _reply(answer, source, response_type):
+        return {
+            "answer": answer,
+            "source": source,
+            "response_type": response_type,
+            "clinical_review_required": True,
+            "disclaimer": PatientAssistant.DISCLAIMER
+        }
+
     def answer(self, question, patient_record):
-        original_question = str(question).strip()
-        question = original_question.casefold()
+        question = str(question or "").strip()
+        lowered = question.casefold()
         assessment = patient_record.get("assessment", {})
-        nested = assessment.get("assessment", {}) if isinstance(assessment, dict) else {}
-        clinical = nested if isinstance(nested, dict) and nested else assessment
-        findings = clinical.get("findings", []) if isinstance(clinical, dict) else []
         medicines = self._medicine_entries(patient_record)
         names = [item.get("medicine_name") or item.get("name") for item in medicines]
 
-        if any(word in question for word in ("allergy", "allergic")):
-            allergies = patient_record.get("allergies", [])
-            if isinstance(allergies, str):
-                allergies = [item.strip() for item in allergies.split(",") if item.strip()]
-            answer = (
-                "Your record lists these allergies: " + ", ".join(allergies) + "."
-                if allergies else
-                "I cannot see any allergy details saved in your profile. That does not mean you have no allergies. Please update your profile and confirm them with your care team."
+        emergency_terms = (
+            "cannot breathe", "can't breathe", "difficulty breathing",
+            "severe chest pain", "unconscious", "stroke", "severe bleeding",
+            "face drooping", "suicidal"
+        )
+        if any(term in lowered for term in emergency_terms):
+            return self._reply(
+                "Your message may describe an emergency. Please contact local emergency "
+                "services or go to the nearest emergency department now. Do not wait for "
+                "an online assistant to assess these symptoms.",
+                "Emergency safety guidance", "urgent_escalation"
             )
-            return {"answer": answer, "source": "Patient profile", "clinical_review_required": True}
 
-        if any(word in question for word in ("dose", "dosage", "how much", "when should", "frequency", "take")):
+        medicine_recommendation = (
+            "recommend a medicine", "recommend medicine", "which medicine should",
+            "what medicine should", "best medicine for", "medicine for my",
+            "which drug should", "what drug should", "prefer a medicine",
+            "suggest a medicine", "suggest medicine"
+        )
+        if any(term in lowered for term in medicine_recommendation):
+            return self._reply(
+                "I cannot select or recommend a medicine for you. The right treatment "
+                "depends on a clinician's diagnosis, examination, allergies, age, other "
+                "medicines, pregnancy status where relevant, and kidney or liver function. "
+                "I can explain medicines already listed in your records for discussion "
+                "with your doctor or pharmacist.",
+                "Clinical safety boundary", "prescribing_request"
+            )
+
+        if any(word in lowered for word in ("allergy", "allergic")):
+            allergies = self._as_list(patient_record.get("allergies", []))
+            answer = (
+                "Your profile records these allergies: " + ", ".join(allergies) + "."
+                if allergies else
+                "I cannot see allergy details saved in your profile. This does not mean "
+                "you have no allergies. Please update your profile and confirm allergies "
+                "with your care team."
+            )
+            return self._reply(answer, "Patient profile", "allergies")
+
+        if any(word in lowered for word in ("interaction", "interact", "together", "combination")):
+            result = self._interaction_data(assessment)
+            interactions = result.get("interactions", []) if isinstance(result, dict) else []
+            recorded = [
+                item for item in interactions
+                if isinstance(item, dict) and item.get("status") == "interaction_recorded"
+            ]
+            unknown = [
+                item for item in interactions
+                if isinstance(item, dict) and item.get("status") != "interaction_recorded"
+            ]
+            lines = []
+            for item in recorded:
+                lines.append(
+                    f"{item.get('medicine_a', 'Medicine A')} + "
+                    f"{item.get('medicine_b', 'Medicine B')}: recorded interaction "
+                    f"(severity: {item.get('severity', 'not specified')})."
+                )
+            for item in unknown:
+                lines.append(
+                    f"{item.get('medicine_a', 'Medicine A')} + "
+                    f"{item.get('medicine_b', 'Medicine B')}: interaction evidence "
+                    "is unknown or unavailable."
+                )
+            if lines:
+                answer = "The latest saved medication assessment reports: " + " ".join(lines)
+            elif len(names) >= 2:
+                answer = (
+                    "Your saved assessment does not show a recorded interaction finding "
+                    "for the medicines listed (" + ", ".join(names) + "). This is not proof "
+                    "that they are safe together. Ask your doctor or pharmacist to verify "
+                    "the complete medication list and current clinical evidence."
+                )
+            else:
+                answer = (
+                    "I do not have enough saved medication information to assess a drug "
+                    "combination. Add the complete current medicine list and ask your "
+                    "doctor or pharmacist to check it. No finding must not be interpreted "
+                    "as proof of safety."
+                )
+            return self._reply(answer, "Latest saved medication assessment", "drug_interactions")
+
+        if any(word in lowered for word in (
+            "dose", "dosage", "how much", "when should", "frequency", "how often", "take"
+        )):
             details = []
             for item in medicines:
                 name = item.get("medicine_name") or item.get("name")
                 dosage = item.get("dosage")
                 frequency = item.get("frequency")
-                if dosage or frequency:
-                    details.append(f"{name}: {dosage or 'dose not extracted'}; {frequency or 'frequency not extracted'}")
-            if details:
-                answer = "Your uploaded document appears to contain: " + "; ".join(details) + ". Please compare this with the original prescription because text extraction can make mistakes. Do not change a dose based on this summary."
+                duration = item.get("duration")
+                if dosage or frequency or duration:
+                    detail = f"{name}: {dosage or 'dose not extracted'}"
+                    if frequency:
+                        detail += f"; frequency: {frequency}"
+                    if duration:
+                        detail += f"; duration: {duration}"
+                    details.append(detail)
+            answer = (
+                "The uploaded records appear to contain: " + "; ".join(details) +
+                ". Please compare these extracted details with the original prescription; "
+                "document extraction can be wrong. Do not change your dose based on this summary."
+                if details else
+                "I cannot find a dose or schedule in the saved records. Please check the "
+                "original prescription or ask your pharmacist or doctor. Do not guess or "
+                "change a dose."
+            )
+            return self._reply(answer, "Extracted medical documents", "dosage_information")
+
+        if any(word in lowered for word in (
+            "disease", "diagnos", "what condition", "what illness", "do i have"
+        )):
+            conditions = self._documented_conditions(patient_record)
+            if conditions:
+                answer = (
+                    "Your saved profile or extracted documents mention: "
+                    + "; ".join(conditions)
+                    + ". These are recorded statements, not a diagnosis made by this assistant. "
+                    "Please ask your clinician to confirm their accuracy and current status."
+                )
             else:
-                answer = "I cannot find a verified dose or schedule in the information currently saved. Please check the original prescription or ask your pharmacist or doctor. Do not guess or change a dose."
-            return {"answer": answer, "source": "Extracted medical documents", "clinical_review_required": True}
+                answer = (
+                    "I cannot identify or diagnose a disease from this chat. No confirmed "
+                    "condition is clearly recorded in the information I can access. A clinician "
+                    "must assess symptoms, examination findings and appropriate tests. If you "
+                    "describe symptoms, I can help explain general information and when to seek care."
+                )
+            return self._reply(answer, "Patient profile and extracted clinical information", "documented_conditions")
 
-        if any(word in question for word in ("medicine", "medication", "drug", "tablet", "prescription")):
+        if any(word in lowered for word in ("medicine", "medication", "drug", "tablet", "prescription")):
             answer = (
-                "The medicines currently visible in your saved records are: " + ", ".join(names) + "."
+                "The medicines visible in your saved records are: " + ", ".join(names) + "."
                 if names else
-                "I cannot find any medicine names in your saved records yet. You can upload a prescription or ask your care team to add the medication information."
+                "I cannot find medicine names in your saved records yet. Upload a prescription "
+                "or ask your care team to update your medication list."
             )
-            return {"answer": answer, "source": "Patient records and medication assessment", "clinical_review_required": True}
+            return self._reply(answer, "Patient records and medication assessment", "medication_list")
 
-        if any(word in question for word in ("risk", "interaction", "warning", "safe", "danger")):
-            messages = [item.get("message", "Clinical review required.") for item in findings if isinstance(item, dict)]
-            answer = (
-                "Your latest assessment recorded these points: " + " ".join(messages)
-                if messages else
-                "No interaction finding is shown in the latest saved assessment. A missing database finding does not prove that a medicine combination is safe."
-            )
-            return {"answer": answer, "source": "Medication assessment", "clinical_review_required": True}
-
-        if any(word in question for word in ("history", "condition", "medical record", "report")):
+        if any(word in lowered for word in ("history", "condition", "medical record", "report")):
             history = patient_record.get("medical_history") or "No medical history is saved in your profile."
-            return {"answer": "Here is the medical history currently saved in your profile: " + str(history), "source": "Patient profile", "clinical_review_required": True}
+            return self._reply(
+                "Here is the medical history currently saved in your profile: " + str(history),
+                "Patient profile", "medical_history"
+            )
 
-        return {
-            "answer": (
-                "I can help explain the medicines, extracted dose details, recorded allergies, "
-                "medical history and medication findings saved in your MediGuard account. "
-                "Try asking, for example, “Which medicines are in my record?”, “What allergies are recorded?” "
-                "or “What did my latest interaction assessment find?”. I cannot diagnose, prescribe, "
-                "confirm a dose, or recommend starting or stopping a medicine."
-            ),
-            "source": "HN-MediGuard patient assistant",
-            "clinical_review_required": True
-        }
+        return self._reply(
+            "I can explain medicines and dose details extracted from your records, recorded "
+            "allergies, saved medical history, documented conditions and drug-interaction "
+            "findings from your latest assessment. You can ask: “Which medicines are recorded?”, "
+            "“What dose was extracted?”, “What interaction findings were saved?”, or "
+            "“What conditions are documented?”. I cannot diagnose disease, prescribe, select "
+            "a medicine, or confirm that a drug combination is safe.",
+            "HN-MediGuard patient assistant", "general"
+        )
