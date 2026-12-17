@@ -37,6 +37,40 @@ class PatientAssistant:
             value = " ".join(str(item) for item in value.values() if item)
         return " ".join(str(value or "").split())[:limit]
 
+    def _dosage_label_references(self, medicines):
+        references = []
+        try:
+            openfda, dailymed, _ = self._get_evidence_services()
+            for item in medicines:
+                name = item.get("medicine_name") or item.get("name")
+                if not name:
+                    continue
+                for label in openfda.search(name, limit=1):
+                    section = (label.get("sections") or {}).get(
+                        "dosage_and_administration"
+                    )
+                    text = self._evidence_text(section, 900)
+                    if text:
+                        references.append(
+                            f"{name} — openFDA general label reference: {text}"
+                        )
+                for label in dailymed.search(name, limit=1):
+                    for section in label.get("sections") or []:
+                        if not isinstance(section, dict):
+                            continue
+                        title = str(section.get("title") or "").casefold()
+                        code = str(section.get("code") or "")
+                        if "dosage" in title or code == "34068-7":
+                            text = self._evidence_text(section.get("text"), 900)
+                            if text:
+                                references.append(
+                                    f"{name} — DailyMed general label reference: {text}"
+                                )
+                            break
+        except (OSError, ValueError, TypeError):
+            return []
+        return references[:3]
+
     def _medicine_education(self, question, medicines):
         names = [
             item.get("medicine_name") or item.get("name")
@@ -336,7 +370,22 @@ class PatientAssistant:
                 "original prescription or ask your pharmacist or doctor. Do not guess or "
                 "change a dose."
             )
-            return self._reply(answer, "Extracted medical documents", "dosage_information")
+            label_references = self._dosage_label_references(medicines)
+            if label_references:
+                answer += (
+                    " General product-label reference (not an individualized dose "
+                    "or a replacement for the prescription): "
+                    + " ".join(label_references)
+                )
+            answer += (
+                " Label information can vary by product, strength and formulation. "
+                "A clinician or pharmacist must verify the exact product and patient context."
+            )
+            return self._reply(
+                answer,
+                "Extracted prescription details and general openFDA/DailyMed label references",
+                "dosage_information"
+            )
 
         if any(word in lowered for word in (
             "disease", "diagnos", "what condition", "what illness", "do i have"
