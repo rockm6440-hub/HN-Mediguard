@@ -12,7 +12,9 @@ def create_app():
     app = Flask(__name__)
 
     app.config.update(
-        SECRET_KEY=os.getenv("SECRET_KEY", "dev-only-change-this-secret"),
+        # Never fall back to a predictable, publicly known session secret.
+        # Configure SECRET_KEY in the environment for persistent deployments.
+        SECRET_KEY=os.getenv("SECRET_KEY") or os.urandom(32),
         DATABASE=os.getenv(
             "DATABASE_PATH",
             str(Path(app.instance_path) / "mediguard.db")
