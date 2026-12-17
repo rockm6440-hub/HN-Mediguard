@@ -10,7 +10,11 @@ load_dotenv()
 
 
 def create_app():
-    app = Flask(__name__)
+    # Vercel functions have a read-only /var/task tree; keep Flask instance data in /tmp.
+    if os.getenv("VERCEL"):
+        app = Flask(__name__, instance_path="/tmp/mediguard-instance")
+    else:
+        app = Flask(__name__)
 
     # Vercel's function filesystem is temporary. This path allows an academic
     # demo to boot, but data is NOT durable across cold starts/redeployments.
