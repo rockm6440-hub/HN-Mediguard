@@ -1,7 +1,7 @@
 import os
 import hmac
 from pathlib import Path
-from flask import Flask, jsonify, request, session
+from flask import Flask, abort, jsonify, request, send_from_directory, session
 from dotenv import load_dotenv
 
 from app.services.database import init_app as init_database
@@ -10,16 +10,23 @@ load_dotenv()
 
 
 def create_app():
-    app = Flask(__name__)
+    # Vercel functions have a read-only /var/task tree; keep Flask instance data in /tmp.
+    if os.getenv("VERCEL"):
+        app = Flask(__name__, instance_path="/tmp/mediguard-instance")
+    else:
+        app = Flask(__name__)
+
+    # Vercel's function filesystem is temporary. This path allows an academic
+    # demo to boot, but data is NOT durable across cold starts/redeployments.
+    default_database = (
+        "/tmp/mediguard.db"
+        if os.getenv("VERCEL")
+        else str(Path(app.instance_path) / "mediguard.db")
+    )
 
     app.config.update(
-        # Never fall back to a predictable, publicly known session secret.
-        # Configure SECRET_KEY in the environment for persistent deployments.
         SECRET_KEY=os.getenv("SECRET_KEY") or os.urandom(32),
-        DATABASE=os.getenv(
-            "DATABASE_PATH",
-            str(Path(app.instance_path) / "mediguard.db")
-        ),
+        DATABASE=os.getenv("DATABASE_PATH") or default_database,
         MAX_CONTENT_LENGTH=20 * 1024 * 1024,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
@@ -59,13 +66,34 @@ def create_app():
     app.register_blueprint(doctor_bp, url_prefix="/api/doctor")
     app.register_blueprint(doctor_ai_bp, url_prefix="/api/doctor/ai")
 
+    frontend_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+
     @app.get("/")
     def home():
+        if (frontend_dist / "index.html").is_file():
+            return send_from_directory(frontend_dist, "index.html")
         return jsonify({
             "project": "HN-MediGuard",
             "description": "AI Medical Management and Medication Safety System",
             "status": "running"
         })
+
+    @app.get("/assets/<path:filename>")
+    def frontend_assets(filename):
+        if not (frontend_dist / "assets" / filename).is_file():
+            abort(404)
+        return send_from_directory(frontend_dist / "assets", filename)
+
+    @app.get("/<path:frontend_path>")
+    def frontend_routes(frontend_path):
+        if frontend_path.startswith("api/") or frontend_path in {"health", "db-health"}:
+            abort(404)
+        requested_file = frontend_dist / frontend_path
+        if requested_file.is_file():
+            return send_from_directory(frontend_dist, frontend_path)
+        if (frontend_dist / "index.html").is_file():
+            return send_from_directory(frontend_dist, "index.html")
+        abort(404)
 
     @app.get("/health")
     def health():

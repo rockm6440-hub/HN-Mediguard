@@ -1,5 +1,6 @@
 
 import json
+import os
 import uuid
 from pathlib import Path
 
@@ -93,7 +94,7 @@ def analyze_document():
             patient=patient_data
         )
 
-        storage_dir = Path(current_app.instance_path) / "medical_documents"
+        storage_dir = (Path("/tmp/mediguard-medical-documents") if os.getenv("VERCEL") else Path(current_app.instance_path) / "medical_documents")
         storage_dir.mkdir(parents=True, exist_ok=True)
         storage_name = uuid.uuid4().hex + extension
         stored_path = storage_dir / storage_name
