@@ -12,19 +12,21 @@ from urllib.request import Request, urlopen
 
 class MedicalLanguageModel:
     def __init__(self):
-        self.base_url = os.getenv(
-            "MEDIGUARD_LLM_BASE_URL",
-            "http://127.0.0.1:8000/v1/chat/completions"
-        ).rstrip("/")
+        # Disabled by default: do not delay the evidence-grounded assistant
+        # while no inference server is configured.
+        self.base_url = os.getenv("MEDIGUARD_LLM_BASE_URL", "").strip().rstrip("/")
         self.model = os.getenv(
             "MEDIGUARD_LLM_MODEL",
-            "google/medgemma-2-4b-it"
+            "google/medgemma-1.5-4b-it"
         )
         self.api_key = os.getenv("MEDIGUARD_LLM_API_KEY", "")
-        self.timeout = float(os.getenv("MEDIGUARD_LLM_TIMEOUT", "25"))
+        self.timeout = float(os.getenv("MEDIGUARD_LLM_TIMEOUT", "5"))
 
     def explain(self, question, grounded_response):
         """Rewrite an already-grounded answer without adding clinical claims."""
+        if not self.base_url:
+            return None
+
         payload = {
             "model": self.model,
             "temperature": 0.1,
