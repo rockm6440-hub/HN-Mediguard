@@ -7,6 +7,7 @@ from flask import Blueprint, request, jsonify, session, current_app
 from werkzeug.utils import secure_filename
 
 from app.services.database import get_db
+from app.services.audit import audit_event
 from app.services.ai_service import MediGuardAI
 
 ai_bp = Blueprint("patient_ai", __name__)
@@ -41,9 +42,18 @@ def analyze_document():
 
     safe_name = secure_filename(uploaded.filename)
     extension = Path(safe_name).suffix.lower()
-    allowed = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+    allowed = {
+        ".pdf": "application/pdf",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    }
     if extension not in allowed:
-        return jsonify({"error": "Only PDF, PNG, JPG and WEBP files are supported"}), 400
+        return jsonify({
+            "error": "Only PDF, DOCX, PNG, JPG and WEBP files are supported"
+        }), 400
 
     content = uploaded.read(15 * 1024 * 1024 + 1)
     if len(content) > 15 * 1024 * 1024:
@@ -56,7 +66,8 @@ def analyze_document():
         (extension == ".pdf" and content.startswith(b"%PDF-")) or
         (extension == ".png" and content.startswith(bytes([137, 80, 78, 71, 13, 10, 26, 10]))) or
         (extension in {".jpg", ".jpeg"} and content.startswith(bytes([255, 216, 255]))) or
-        (extension == ".webp" and content.startswith(b"RIFF") and content[8:12] == b"WEBP")
+        (extension == ".webp" and content.startswith(b"RIFF") and content[8:12] == b"WEBP") or
+        (extension == ".docx" and content.startswith(b"PK\x03\x04"))
     )
     if not valid_signature:
         return jsonify({"error": "The file content does not match its extension"}), 400
@@ -105,7 +116,7 @@ def analyze_document():
             VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)
         """, (
             session["user_id"],
-            "prescription",
+            result["document"].get("record_type", "medical_report"),
             safe_name,
             result["document"].get("extracted_text", ""),
             json.dumps(result, default=str),
@@ -127,14 +138,11 @@ def analyze_document():
             json.dumps(result["assessment"], default=str)
         ))
 
-        db.execute("""
-            INSERT INTO audit_logs (actor_id, action, target_id)
-            VALUES (?, ?, ?)
-        """, (
-            session["user_id"],
+        audit_event(
             "patient_document_analyzed",
-            cursor.lastrowid
-        ))
+            target_id=cursor.lastrowid,
+            target_type="medical_record"
+        )
 
         db.commit()
 

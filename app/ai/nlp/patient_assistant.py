@@ -3,6 +3,8 @@
 This is deterministic clinical decision support, not a diagnostic or prescribing system.
 """
 
+from app.ai.nlp.conversation_context import ConversationContext
+
 class PatientAssistant:
     """Explain saved patient information with explicit uncertainty and safety limits."""
 
@@ -160,7 +162,8 @@ class PatientAssistant:
         return self._reply(
             " ".join(parts),
             "MedlinePlus, openFDA and DailyMed local reference datasets",
-            "medicine_education"
+            "medicine_education",
+            {"current_medicine": matched}
         )
 
     @staticmethod
@@ -239,11 +242,12 @@ class PatientAssistant:
         return list(dict.fromkeys(item for item in conditions if isinstance(item, str)))
 
     @staticmethod
-    def _reply(answer, source, response_type):
+    def _reply(answer, source, response_type, context=None):
         return {
             "answer": answer,
             "source": source,
             "response_type": response_type,
+            "context": context or {},
             "clinical_review_required": True,
             "disclaimer": PatientAssistant.DISCLAIMER
         }
@@ -417,13 +421,46 @@ class PatientAssistant:
             return self._reply(answer, "Patient profile and extracted clinical information", "documented_conditions")
 
         if any(word in lowered for word in ("medicine", "medication", "drug", "tablet", "prescription")):
-            answer = (
-                "The medicines visible in your saved records are: " + ", ".join(names) + "."
-                if names else
-                "I cannot find medicine names in your saved records yet. Upload a prescription "
-                "or ask your care team to update your medication list."
+            categorized = {
+                "active": [],
+                "historical": [],
+                "discontinued": [],
+                "unverified": []
+            }
+            for item in medicines:
+                status = item.get("status", "unverified")
+                if status not in categorized:
+                    status = "unverified"
+                categorized[status].append(
+                    item.get("medicine_name") or item.get("name")
+                )
+
+            if names:
+                parts = []
+                for status in ("active", "historical", "discontinued", "unverified"):
+                    values = [name for name in categorized[status] if name]
+                    if values:
+                        parts.append(
+                            f"{status.title()}: " + ", ".join(values)
+                        )
+                answer = (
+                    "Medicines visible in your saved records are separated by "
+                    "recorded status. " + "; ".join(parts)
+                    + ". Statuses are not confirmed clinical facts until a "
+                    "qualified clinician reviews the original records."
+                )
+            else:
+                answer = (
+                    "I cannot find medicine names in your saved records yet. "
+                    "Upload a prescription or ask your care team to update "
+                    "your medication list."
+                )
+            return self._reply(
+                answer,
+                "Patient records and medication assessment",
+                "medication_list",
+                {"mentioned_medicines": names}
             )
-            return self._reply(answer, "Patient records and medication assessment", "medication_list")
 
         if any(word in lowered for word in ("history", "condition", "medical record", "report")):
             history = patient_record.get("medical_history") or "No medical history is saved in your profile."
@@ -443,12 +480,20 @@ class PatientAssistant:
         )
 
 
-    def answer(self, question, patient_record):
+    def answer(self, question, patient_record, conversation_history=None):
         """Use a local language model to explain verified application facts."""
-        response = self._answer_with_rules(question, patient_record)
+        resolved = ConversationContext.resolve(
+            question,
+            conversation_history or []
+        )
+        response = self._answer_with_rules(resolved, patient_record)
         try:
             from app.ai.nlp.llm_gateway import MedicalLanguageModel
-            explanation = MedicalLanguageModel().explain(question, response)
+            explanation = MedicalLanguageModel().explain(
+                resolved,
+                response,
+                audience="patient"
+            )
         except Exception:
             explanation = None
 

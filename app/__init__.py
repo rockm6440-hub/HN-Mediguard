@@ -1,6 +1,7 @@
 import os
+import hmac
 from pathlib import Path
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request, session
 from dotenv import load_dotenv
 
 from app.services.database import init_app as init_database
@@ -25,6 +26,21 @@ def create_app():
         SESSION_COOKIE_SECURE=os.getenv("COOKIE_SECURE", "false").lower() == "true",
         PERMANENT_SESSION_LIFETIME=1800
     )
+
+    @app.before_request
+    def protect_against_csrf():
+        if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
+            return None
+
+        expected = session.get("_csrf_token")
+        supplied = request.headers.get("X-CSRF-Token", "")
+
+        if not expected or not hmac.compare_digest(expected, supplied):
+            return jsonify({
+                "error": "A valid CSRF token is required"
+            }), 403
+
+        return None
 
     Path(app.instance_path).mkdir(parents=True, exist_ok=True)
     init_database(app)

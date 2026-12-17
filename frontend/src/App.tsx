@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { HeartPulse, LogIn, UserPlus } from 'lucide-react'
 import RoleWorkspace from './RoleWorkspace'
+import { api } from './api'
 
 type User = { id: number; full_name: string; email: string; role: 'admin' | 'doctor' | 'patient' }
 
@@ -21,13 +22,8 @@ export default function App() {
   const [notice, setNotice] = useState('')
 
   useEffect(() => {
-    fetch('/api/auth/me', { credentials: 'include' })
-      .then(async response => {
-        if (response.ok) {
-          const data = await response.json()
-          setUser({ id: data.id, full_name: data.full_name, email: data.email, role: data.role })
-        }
-      })
+    api<User>('/api/auth/me')
+      .then(data => setUser(data))
       .catch(() => setUser(null))
       .finally(() => setLoading(false))
   }, [])
@@ -40,28 +36,24 @@ export default function App() {
       const body = mode === 'login'
         ? { email, password }
         : { full_name: fullName, email, password, role, specialization, license_number: licenseNumber }
-      const response = await fetch(endpoint, {
-        method: 'POST', credentials: 'include',
+      const data = await api<{ message?: string; user?: User }>(endpoint, {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
       })
-      const data = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(data.error || 'Request failed')
       if (mode === 'register') {
         setNotice(data.message || 'Registration submitted for administrator approval.')
         setMode('login'); setPassword('')
       } else {
-        const current = await fetch('/api/auth/me', { credentials: 'include' })
-        const currentUser = await current.json()
-        if (!current.ok) throw new Error(currentUser.error || 'Could not verify login session')
-        setUser({ id: currentUser.id, full_name: currentUser.full_name, email: currentUser.email, role: currentUser.role })
+        const currentUser = await api<User>('/api/auth/me')
+        setUser(currentUser)
       }
     } catch (e) { setError(e instanceof Error ? e.message : 'Unable to connect to MediGuard.') }
     finally { setBusy(false) }
   }
 
   async function logout() {
-    try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }) }
+    try { await api('/api/auth/logout', { method: 'POST' }) }
     finally { setUser(null); setPassword(''); setMode('login') }
   }
 

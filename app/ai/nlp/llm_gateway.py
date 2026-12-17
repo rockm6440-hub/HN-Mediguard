@@ -22,10 +22,22 @@ class MedicalLanguageModel:
         self.api_key = os.getenv("MEDIGUARD_LLM_API_KEY", "")
         self.timeout = float(os.getenv("MEDIGUARD_LLM_TIMEOUT", "5"))
 
-    def explain(self, question, grounded_response):
+    def explain(self, question, grounded_response, audience="patient"):
         """Rewrite an already-grounded answer without adding clinical claims."""
         if not self.base_url:
             return None
+
+        if audience == "doctor":
+            audience_instruction = (
+                "You are explaining verified clinical decision-support findings "
+                "to a qualified clinician. Preserve uncertainty and review "
+                "requirements. Do not diagnose, prescribe or discontinue treatment."
+            )
+        else:
+            audience_instruction = (
+                "You are explaining verified patient-facing findings in clear, "
+                "empathetic, plain language."
+            )
 
         payload = {
             "model": self.model,
@@ -36,8 +48,7 @@ class MedicalLanguageModel:
                     "role": "system",
                     "content": (
                         "You are the conversational explanation layer of "
-                        "HN-MediGuard. Rewrite the supplied factual response "
-                        "in clear, empathetic, plain language. The supplied "
+                        "HN-MediGuard. " + audience_instruction + " The supplied "
                         "response is the complete factual boundary. Do not add "
                         "or infer diagnoses, symptoms, drug interactions, "
                         "severity, dosage, treatment recommendations, safety "
@@ -63,8 +74,14 @@ class MedicalLanguageModel:
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = "Bearer " + self.api_key
+        endpoint = self.base_url
+        if endpoint.endswith("/v1"):
+            endpoint += "/chat/completions"
+        elif not endpoint.endswith("/chat/completions"):
+            endpoint = endpoint.rstrip("/") + "/v1/chat/completions"
+
         request = Request(
-            self.base_url,
+            endpoint,
             data=json.dumps(payload).encode("utf-8"),
             headers=headers,
             method="POST"

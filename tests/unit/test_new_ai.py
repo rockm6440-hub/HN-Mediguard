@@ -38,6 +38,17 @@ class TestNewAI(unittest.TestCase):
         self.assertTrue(result["allergy"])
         self.assertTrue(result["dosages"])
 
+    def test_nlp_extracts_laboratory_values_and_dates(self):
+        result = ClinicalNLPExtractor().extract(
+            "Laboratory report. Glucose: 110 mg/dL. "
+            "Prescription date: 2026-12-17. "
+            "Prescriber: Dr. Example Clinician"
+        )
+        self.assertEqual(result["laboratory_values"][0]["label"], "Glucose")
+        self.assertEqual(result["laboratory_values"][0]["unit"], "mg/dL")
+        self.assertEqual(result["prescription_date"], ["2026-12-17"])
+        self.assertIn("Dr. Example Clinician", result["prescribing_clinician"])
+
     def test_explainer(self):
         result = MedicationExplainer().explain(self.assessment)
         self.assertEqual(result["finding_count"], 1)
