@@ -116,7 +116,7 @@ def analyze_document():
             VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)
         """, (
             session["user_id"],
-            "prescription",
+            result["document"].get("record_type", "medical_report"),
             safe_name,
             result["document"].get("extracted_text", ""),
             json.dumps(result, default=str),

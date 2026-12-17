@@ -6,7 +6,8 @@ import {
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import {
-  Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis
+  Bar, BarChart, CartesianGrid, Legend, Line, LineChart,
+  ResponsiveContainer, Tooltip, XAxis, YAxis
 } from 'recharts'
 import { api } from './api'
 
@@ -53,6 +54,9 @@ type Row = {
   result?: unknown
   answer?: string
   error?: string
+  label?: string
+  unit?: string
+  value?: number
   [key: string]: unknown
 }
 
@@ -69,6 +73,7 @@ type WorkspaceData = {
   recordGroups?: Array<{ patient: Row; records: Row[] }>
   system?: Row
   auditLogs?: Row[]
+  labTrends?: Row[]
 }
 
 const styles = {
@@ -134,6 +139,48 @@ function AssessmentVisual({ value }: { value: unknown }) {
   </div>
 }
 
+function LaboratoryTrendChart({ values }: { values: Row[] }) {
+  const groups = new Map<string, Row[]>()
+  for (const item of values) {
+    const key = `${String(item.label || 'Laboratory value')}|${String(item.unit || '')}`
+    const group = groups.get(key) || []
+    group.push(item)
+    groups.set(key, group)
+  }
+
+  if (!groups.size) return null
+
+  return <div className={styles.panel}>
+    <h3 className="mb-2 font-bold">Laboratory trends</h3>
+    <p className="mb-4 text-xs text-slate-500">Only numeric values extracted from saved reports are shown. Compare units and source reports before interpretation.</p>
+    {Array.from(groups.entries()).map(([key, points]) => {
+      const [label, unit] = key.split('|')
+      const data = points
+        .filter(point => typeof point.value === 'number')
+        .map(point => ({
+          date: String(point.created_at || '').slice(0, 10),
+          value: point.value
+        }))
+      if (!data.length) return null
+      return <div key={key} className="mb-6">
+        <p className="mb-2 text-sm font-semibold">{label}{unit ? ` (${unit})` : ''}</p>
+        <div className="h-56">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={data}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} />
+              <XAxis dataKey="date" />
+              <YAxis />
+              <Tooltip />
+              <Legend />
+              <Line type="monotone" dataKey="value" name={label} stroke="#0f766e" strokeWidth={2} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+    })}
+  </div>
+}
+
 export default function RoleWorkspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   const adminNav = [
     ['Overview', LayoutDashboard], ['Approvals', CheckCircle2], ['Patients', Users],
@@ -141,7 +188,7 @@ export default function RoleWorkspace({ user, onLogout }: { user: User; onLogout
   ] as const
   const doctorNav = [
     ['Overview', LayoutDashboard], ['My Patients', Users], ['Medical Records', FileText],
-    ['AI Medication Safety', ShieldCheck]
+    ['AI Medication Safety', ShieldCheck], ['Clinical AI', Bot]
   ] as const
   const patientNav = [
     ['Overview', LayoutDashboard], ['My Records', FileText], ['My Profile', UserRound],
@@ -162,6 +209,10 @@ export default function RoleWorkspace({ user, onLogout }: { user: User; onLogout
   const [messages, setMessages] = useState<{ role: 'user' | 'assistant'; text: string }[]>([
     { role: 'assistant', text: 'Hello. I can help explain information saved in your MediGuard medical record, recorded medicines, allergies and medication assessment findings. What would you like to understand?' }
   ])
+  const [doctorMessages, setDoctorMessages] = useState<{ role: 'user' | 'assistant'; text: string }[]>([
+    { role: 'assistant', text: 'I can summarize the selected patient’s saved medication evidence, allergies, missing information and DDInter findings. I cannot diagnose, prescribe or discontinue treatment.' }
+  ])
+  const [doctorQuestion, setDoctorQuestion] = useState('')
   const [profileForm, setProfileForm] = useState({ date_of_birth: '', allergies: '', medical_history: '' })
   const [doctorId, setDoctorId] = useState('')
   const [patientId, setPatientId] = useState('')
@@ -199,11 +250,12 @@ export default function RoleWorkspace({ user, onLogout }: { user: User; onLogout
           if (!selectedPatient && patients.length) setSelectedPatient(String(patients[0].id))
         }
       } else {
-        const [profile, records, assessments] = await Promise.all([
+        const [profile, records, assessments, labTrends] = await Promise.all([
           api<Row>('/api/patient/profile'), api<Row[]>('/api/patient/records'),
-          api<Row[]>('/api/patient/assessments')
+          api<Row[]>('/api/patient/assessments'),
+          api<Row[]>('/api/patient/laboratory-trends')
         ])
-        setData({ profile, records, assessments })
+        setData({ profile, records, assessments, labTrends })
         setProfileForm({
           date_of_birth: profile.date_of_birth || '',
           allergies: profile.allergies || '',
@@ -352,6 +404,45 @@ export default function RoleWorkspace({ user, onLogout }: { user: User; onLogout
     } finally { setBusy(false) }
   }
 
+  async function askDoctorAssistant(event: FormEvent) {
+    event.preventDefault()
+    const text = doctorQuestion.trim()
+    if (!text || !selectedPatient) {
+      setError('Select an assigned patient and enter a question.')
+      return
+    }
+    setDoctorQuestion('')
+    setDoctorMessages(old => [...old, { role: 'user', text }])
+    setBusy(true); setError('')
+    try {
+      const result = await api<Row>(
+        `/api/doctor/ai/patients/${selectedPatient}/assistant`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question: text })
+        }
+      )
+      setDoctorMessages(old => [
+        ...old,
+        {
+          role: 'assistant',
+          text: typeof result.answer === 'string'
+            ? result.answer
+            : 'No answer was returned.'
+        }
+      ])
+    } catch (e) {
+      setDoctorMessages(old => [
+        ...old,
+        {
+          role: 'assistant',
+          text: e instanceof Error ? e.message : 'Doctor assistant unavailable.'
+        }
+      ])
+    } finally { setBusy(false) }
+  }
+
   async function saveProfile(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError(''); setNotice('')
     try {
@@ -448,10 +539,11 @@ export default function RoleWorkspace({ user, onLogout }: { user: User; onLogout
           {active === 'My Patients' && <section className={styles.panel}><h2 className="mb-4 text-xl font-bold">My assigned patients</h2>{data.patients?.length ? <div className="grid gap-3 md:grid-cols-2">{data.patients.map((p: Row) => <div key={p.id} className="rounded-xl border border-slate-200 p-4"><p className="font-bold">{p.full_name}</p><p className="text-sm text-slate-500">{p.email}</p><p className="mt-2 text-xs text-slate-500">DOB: {p.date_of_birth || 'Not recorded'} · Allergies: {p.allergies || 'Not recorded'}</p><button className={styles.secondary + ' mt-3'} onClick={() => { setSelectedPatient(String(p.id)); setActive('AI Medication Safety') }}>Assess medication safety</button></div>)}</div> : <Empty text="No assigned patients found." />}</section>}
           {active === 'Medical Records' && <section className="space-y-4"><h2 className="text-xl font-bold">Assigned patient records</h2>{data.recordGroups?.length ? data.recordGroups.map(group => <div className={styles.panel} key={group.patient.id}><h3 className="mb-3 font-bold">{group.patient.full_name}</h3>{group.records.length ? group.records.map((r: Row) => <div key={r.id} className="flex flex-col gap-2 border-t border-slate-100 py-3 sm:flex-row sm:items-center"><div className="min-w-0 flex-1"><p className="text-sm font-semibold">{r.filename}</p><p className="text-xs text-slate-500">{r.record_type} · {r.created_at}</p><div className="mt-2 flex flex-wrap gap-2">{r.has_original_file ? <a className={styles.secondary} href={"/api/doctor/records/" + r.id + "/document"} target="_blank" rel="noreferrer">Open document</a> : <span className="self-center text-xs text-rose-600">Original unavailable — patient must re-upload</span>}<button disabled={busy} className={styles.secondary} onClick={() => reviewRecord(r.id!, "reviewed")}>Mark reviewed</button><button disabled={busy} className={styles.secondary} onClick={() => reviewRecord(r.id!, "requires_follow_up")}>Requires follow-up</button></div></div><span className="rounded-full bg-amber-50 px-3 py-1 text-xs text-amber-800">{r.review_status}</span></div>) : <p className="text-sm text-slate-500">No records uploaded.</p>}</div>) : <Empty text="No patient records are available." />}</section>}
           {active === 'AI Medication Safety' && <section className="grid gap-5 xl:grid-cols-2"><form onSubmit={submitAssessment} className={styles.panel}><div className="mb-4 flex items-center gap-2"><ShieldCheck className="text-teal-700" /><h2 className="text-xl font-bold">Prescription safety assessment</h2></div><p className="mb-4 text-sm text-slate-500">The system combines the patient's previously extracted medicines with the new medicines you enter.</p><label className={styles.label}>Assigned patient</label><select required value={selectedPatient} onChange={e => setSelectedPatient(e.target.value)} className={styles.input}><option value="">Select patient</option>{(data.patients || []).map((p: Row) => <option key={p.id} value={p.id}>{p.full_name} · ID {p.id}</option>)}</select><label className={styles.label + ' mt-4'}>Newly prescribed medicines (comma-separated)</label><textarea required rows={5} value={medicines} onChange={e => setMedicines(e.target.value)} className={styles.input} placeholder="Example: medicine A, medicine B" /><button disabled={busy} className={styles.button + ' mt-4'}><Activity size={16} />Run assessment</button></form><div className={styles.panel}><h3 className="mb-3 font-bold">Assessment output</h3>{assessment !== null ? <><p className="mb-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Clinical review required. Verify patient history, medicines and evidence before prescribing.</p><AssessmentVisual value={assessment} /><JsonPanel value={assessment} /></> : <Empty text="Run an assessment to see interaction findings, evidence and visualization data here." />}</div></section>}
+          {active === 'Clinical AI' && <section className={styles.panel + ' flex min-h-[70vh] flex-col'}><div className="mb-4 flex items-center gap-3 border-b border-slate-100 pb-4"><div className="rounded-xl bg-teal-50 p-3 text-teal-800"><Bot size={22} /></div><div><h2 className="font-bold">Clinical decision-support assistant</h2><p className="text-xs text-slate-500">Grounded in the selected patient’s authorized records</p></div></div><label className={styles.label}>Assigned patient</label><select required value={selectedPatient} onChange={e => setSelectedPatient(e.target.value)} className={styles.input}><option value="">Select patient</option>{(data.patients || []).map((p: Row) => <option key={p.id} value={p.id}>{p.full_name} · ID {p.id}</option>)}</select><div className="flex-1 space-y-3 overflow-y-auto py-3">{doctorMessages.map((m, i) => <div key={i} className={`max-w-[90%] rounded-2xl p-4 text-sm leading-6 ${m.role === 'user' ? 'ml-auto bg-teal-700 text-white' : 'bg-slate-100 text-slate-700'}`}>{m.text}</div>)}</div><form onSubmit={askDoctorAssistant} className="mt-4 flex gap-2 border-t border-slate-100 pt-4"><input value={doctorQuestion} onChange={e => setDoctorQuestion(e.target.value)} className={styles.input} placeholder="Ask for a clinical summary, interaction evidence, allergies or missing information…" /><button disabled={busy || !doctorQuestion.trim() || !selectedPatient} className={styles.button} aria-label="Send doctor question"><Send size={17} /></button></form><p className="mt-3 text-xs text-slate-400">This assistant explains authorized patient records and saved evidence. It does not diagnose, prescribe or discontinue medicines.</p></section>}
         </>}
 
         {user.role === 'patient' && <>
-          {active === 'Overview' && <section className="space-y-6"><div><p className="text-sm text-slate-500">Your personal health workspace</p><h2 className="mt-1 text-2xl font-bold">Hello, {user.full_name}</h2><p className="mt-1 text-sm text-slate-500">Your records and medication information in one secure place.</p></div><div className="grid gap-4 sm:grid-cols-3"><Card title="Medical records" value={data.records?.length || 0} note="Uploaded documents" icon={FileText} /><Card title="Medication assessments" value={data.assessments?.length || 0} note="Saved AI assessments" icon={ShieldCheck} /><Card title="Latest review status" value={latestAssessment?.clinical_review_required ? 'Review' : latestAssessment ? 'Saved' : '—'} note="Confirm findings with your clinician" icon={AlertTriangle} /></div><div className="grid gap-5 xl:grid-cols-2"><div className={styles.panel}><h3 className="mb-3 font-bold">Medical profile</h3><p className="text-sm text-slate-600">Date of birth: {data.profile?.date_of_birth || 'Not recorded'}</p><p className="mt-2 text-sm text-slate-600">Allergies: {data.profile?.allergies || 'Not recorded'}</p><p className="mt-2 text-sm text-slate-600">Medical history: {data.profile?.medical_history || 'Not recorded'}</p><button className={styles.secondary + ' mt-4'} onClick={() => setActive('My Profile')}>Update profile</button></div><div className={styles.panel}><h3 className="mb-3 font-bold">AI health assistant</h3><p className="text-sm text-slate-500">Ask about information already saved in your record, medication findings or recorded allergies.</p><button className={styles.button + ' mt-4'} onClick={() => setActive('AI Assistant')}>Open AI assistant <Send size={15} /></button></div></div></section>}
+          {active === 'Overview' && <section className="space-y-6"><div><p className="text-sm text-slate-500">Your personal health workspace</p><h2 className="mt-1 text-2xl font-bold">Hello, {user.full_name}</h2><p className="mt-1 text-sm text-slate-500">Your records and medication information in one secure place.</p></div><div className="grid gap-4 sm:grid-cols-3"><Card title="Medical records" value={data.records?.length || 0} note="Uploaded documents" icon={FileText} /><Card title="Medication assessments" value={data.assessments?.length || 0} note="Saved AI assessments" icon={ShieldCheck} /><Card title="Latest review status" value={latestAssessment?.clinical_review_required ? 'Review' : latestAssessment ? 'Saved' : '—'} note="Confirm findings with your clinician" icon={AlertTriangle} /></div><div className="grid gap-5 xl:grid-cols-2"><div className={styles.panel}><h3 className="mb-3 font-bold">Medical profile</h3><p className="text-sm text-slate-600">Date of birth: {data.profile?.date_of_birth || 'Not recorded'}</p><p className="mt-2 text-sm text-slate-600">Allergies: {data.profile?.allergies || 'Not recorded'}</p><p className="mt-2 text-sm text-slate-600">Medical history: {data.profile?.medical_history || 'Not recorded'}</p><button className={styles.secondary + ' mt-4'} onClick={() => setActive('My Profile')}>Update profile</button></div><div className={styles.panel}><h3 className="mb-3 font-bold">AI health assistant</h3><p className="text-sm text-slate-500">Ask about information already saved in your record, medication findings or recorded allergies.</p><button className={styles.button + ' mt-4'} onClick={() => setActive('AI Assistant')}>Open AI assistant <Send size={15} /></button></div></div>{data.labTrends?.length ? <LaboratoryTrendChart values={data.labTrends} /> : null}</section>}
           {active === 'My Records' && <section className="space-y-5"><div className={styles.panel}><h2 className="mb-2 text-xl font-bold">Upload a medical document</h2><p className="mb-4 text-sm text-slate-500">Upload a prescription, discharge summary or medical report as PDF, DOCX or image. Extracted information is saved for clinician review.</p><form onSubmit={uploadDocument} className="flex flex-col gap-3 sm:flex-row sm:items-center"><input name="file" type="file" accept=".pdf,.docx,.png,.jpg,.jpeg,.webp" required className="min-w-0 flex-1 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-teal-50 file:px-3 file:py-2 file:font-semibold file:text-teal-800" /><button disabled={busy} className={styles.button}><Upload size={16} />Analyze & save</button></form></div><div className={styles.panel}><h2 className="mb-4 text-xl font-bold">Your medical records</h2>{data.records?.length ? data.records.map((r: Row) => <div key={r.id} className="flex items-center gap-3 border-t border-slate-100 py-3"><FileText className="text-teal-700" /><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{String(r.filename || '')}</p><p className="text-xs text-slate-500">{String(r.record_type || '')} · {String(r.created_at || '')}</p></div><button className={styles.secondary} onClick={() => void openRecord(r.id!)}>Review extraction</button><span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs text-amber-800">{String(r.review_status || '')}</span></div>) : <Empty text="No documents uploaded yet. Upload your first medical document above." />}</div>{recordDetails && <div className={styles.panel}><div className="mb-4 flex items-center justify-between gap-3"><div><h3 className="font-bold">{recordDetails.filename}</h3><p className="text-xs text-slate-500">Compare this text with the original document before confirming.</p></div><button disabled={busy} className={styles.button} onClick={() => void verifyRecord(recordDetails.id!)}>Mark extraction reviewed</button></div><h4 className="mb-2 text-sm font-semibold">Exact extracted text</h4><pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-xl bg-slate-950 p-4 text-xs leading-5 text-slate-100">{recordDetails.extracted_text || 'No text was extracted.'}</pre><h4 className="mb-2 mt-4 text-sm font-semibold">Structured extraction</h4><JsonPanel value={recordDetails.structured_data} /></div>}{assessment !== null && <div className={styles.panel}><h3 className="mb-3 font-bold">Latest document analysis</h3><AssessmentVisual value={assessment} /><JsonPanel value={assessment} /></div>}</section>}
           {active === 'My Profile' && <form onSubmit={saveProfile} className={styles.panel + ' max-w-2xl'}><h2 className="mb-5 text-xl font-bold">Personal medical profile</h2><label className={styles.label}>Date of birth</label><input type="date" value={profileForm.date_of_birth} onChange={e => setProfileForm({ ...profileForm, date_of_birth: e.target.value })} className={styles.input} /><label className={styles.label + ' mt-4'}>Known allergies</label><textarea rows={3} value={profileForm.allergies} onChange={e => setProfileForm({ ...profileForm, allergies: e.target.value })} className={styles.input} placeholder="List known allergies, separated by commas. Write 'Unknown' if unsure." /><label className={styles.label + ' mt-4'}>Medical history</label><textarea rows={5} value={profileForm.medical_history} onChange={e => setProfileForm({ ...profileForm, medical_history: e.target.value })} className={styles.input} placeholder="Relevant conditions and medical history" /><button disabled={busy} className={styles.button + ' mt-5'}>Save medical profile</button></form>}
           {active === 'AI Assistant' && <section className={styles.panel + ' flex min-h-[70vh] flex-col'}><div className="mb-4 flex items-center gap-3 border-b border-slate-100 pb-4"><div className="rounded-xl bg-teal-50 p-3 text-teal-800"><Bot size={22} /></div><div><h2 className="font-bold">MediGuard AI Assistant</h2><p className="text-xs text-slate-500">Patient-record-aware medication safety assistant</p></div></div><div className="flex-1 space-y-3 overflow-y-auto py-3">{messages.map((m, i) => <div key={i} className={`max-w-[90%] rounded-2xl p-4 text-sm leading-6 ${m.role === 'user' ? 'ml-auto bg-teal-700 text-white' : 'bg-slate-100 text-slate-700'}`}>{m.text}</div>)}</div><form onSubmit={askAssistant} className="mt-4 flex gap-2 border-t border-slate-100 pt-4"><input value={question} onChange={e => setQuestion(e.target.value)} className={styles.input} placeholder="Ask about medicines, interactions, recorded doses, allergies or documented conditions…" /><button disabled={busy || !question.trim()} className={styles.button} aria-label="Send question"><Send size={17} /></button></form><p className="mt-3 text-xs text-slate-400">This assistant explains saved records and interaction findings; it does not diagnose, prescribe, select medicines or confirm a dose. Seek urgent medical care for emergencies.</p></section>}

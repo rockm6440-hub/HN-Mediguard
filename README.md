@@ -18,6 +18,12 @@ HN-MediGuard is a role-based healthcare management application that helps patien
 - Reference information from local OpenFDA, DailyMed and MedlinePlus datasets.
 - Doctor workflow for assigned-patient medication assessment, record viewing and review notes.
 - Patient review of extracted text before it is marked as verified.
+- Patient and doctor conversational assistants grounded in authorized records.
+- Persisted, patient-scoped follow-up context with a 12-message bounded history.
+- Doctor-facing clinical summary, interaction evidence and missing-information explanations.
+- Source-page tracking and actual OCR confidence when Tesseract provides it.
+- Laboratory-value extraction and patient-scoped laboratory trend charts.
+- Historical, discontinued, active and unverified medication reconciliation.
 - Administrator account-status controls, system counts and audit-log review.
 - CSRF-protected state-changing API requests and private, UUID-named document storage.
 - Visual severity summaries for medication-assessment evidence.
@@ -31,7 +37,10 @@ HN-MediGuard is a role-based healthcare management application that helps patien
 - **Medication safety:** RxNorm normalization and DDInter interaction evidence.
 - **Reference evidence:** OpenFDA labeling, DailyMed labeling and MedlinePlus patient-education topics.
 
-The conversational assistant is intentionally deterministic and evidence-grounded. It is not represented as a general-purpose diagnostic model. Symptom-based disease diagnosis, autonomous medicine selection and individualized dose calculation are outside the supported scope.
+The conversational assistants are intentionally deterministic and evidence-grounded.
+They are not represented as general-purpose diagnostic models. Symptom-based
+disease diagnosis, autonomous medicine selection and individualized dose
+calculation are outside the supported scope.
 
 ## Run in GitHub Codespaces
 
@@ -99,6 +108,9 @@ npm run lint
 The test suite covers authentication and role boundaries, CSRF enforcement,
 administrator decisions/status controls, medication interaction evidence,
 document extraction, patient record verification and the optional AI fallback.
+It also covers patient/doctor conversation isolation, follow-up context,
+historical medication reconciliation, source-page tracking and laboratory
+trend scoping.
 
 GitHub Actions runs the backend test suite and frontend production build for pushes and pull requests to the configured branches.
 
@@ -137,6 +149,13 @@ for this academic demonstration.
 - Passing software tests does not establish clinical validity, safety, regulatory compliance or fitness for clinical deployment.
 - DOCX extraction reads Word-processing XML text. It does not perform OCR for
   images embedded in DOCX files.
+- PDF and image OCR are limited to 50 PDF pages and a 50-million-pixel image.
+  DOCX archive entry count and uncompressed size are also limited.
+- OCR confidence is reported only when Tesseract supplies an actual confidence
+  value. Native-text PDF extraction is labeled as native text, not assigned a
+  fabricated numeric confidence.
+- Medication status is an extraction/reconciliation aid. An unverified status
+  must not be interpreted as current or discontinued without clinician review.
 - A patient extraction review confirms that the patient compared the text with
   the original document; it is not a clinical validation or a doctor approval.
 
@@ -164,6 +183,10 @@ The model receives the verified application response as a factual boundary and
 may not add diagnoses, interactions, dosage advice or treatment
 recommendations. Model errors are intentionally silent to the patient because
 the grounded response remains available.
+
+The repository does not include a running MedGemma server or a credentialed
+inference endpoint. The optional gateway is therefore not claimed to have been
+validated against live MedGemma inference in this environment.
 
 ## Repository
 

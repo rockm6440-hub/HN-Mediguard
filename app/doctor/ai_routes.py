@@ -5,16 +5,22 @@ from flask import Blueprint, request, jsonify, session
 
 from app.services.database import get_db
 from app.services.audit import audit_event
+from app.services.conversation import load_conversation, save_conversation
+from app.services.patient_record import build_patient_record
 from app.ai.assessment.engine import MedicationAssessmentEngine
 from app.ai.visualization.dashboard import MedicationDashboard
 from app.ai.drug_information.label_evidence import OpenFDALabelEvidence
 from app.ai.drug_information.dailymed_evidence import DailyMedEvidence
 from app.ai.drug_information.medlineplus_evidence import MedlinePlusEvidence
+from app.ai.nlp.doctor_assistant import DoctorAssistant
+from app.ai.assessment.reconciliation import MedicationReconciler
 
 doctor_ai_bp = Blueprint("doctor_ai", __name__)
 
 assessment_engine = MedicationAssessmentEngine()
 dashboard = MedicationDashboard()
+doctor_assistant = DoctorAssistant()
+reconciler = MedicationReconciler()
 _reference_services = None
 
 
@@ -86,6 +92,24 @@ def get_previous_medications(db, patient_id):
     return list(dict.fromkeys(medicines))
 
 
+def get_previous_medication_entries(db, patient_id):
+    rows = db.execute("""
+        SELECT structured_data
+        FROM medical_records
+        WHERE patient_id = ?
+        ORDER BY created_at DESC
+    """, (patient_id,)).fetchall()
+    records = []
+    for row in rows:
+        try:
+            record = json.loads(row["structured_data"] or "{}")
+        except (ValueError, TypeError):
+            continue
+        if isinstance(record, dict):
+            records.append(record)
+    return records
+
+
 @doctor_ai_bp.post("/patients/<int:patient_id>/assess")
 def assess_prescription(patient_id):
 
@@ -130,18 +154,27 @@ def assess_prescription(patient_id):
             "error": "Every medication must be a non-empty string"
         }), 400
 
-    previous_medicines = get_previous_medications(db, patient_id)
-
-    # Keep previous and newly submitted medicines distinguishable.
-    all_medicines = list(dict.fromkeys(
-        previous_medicines + [item.strip() for item in new_medicines]
-    ))
+    previous_records = get_previous_medication_entries(db, patient_id)
+    reconciliation = reconciler.reconcile(
+        previous_records,
+        [{"medicine_name": item.strip()} for item in new_medicines]
+    )
+    previous_medicines = [
+        entry["medicine_name"]
+        for entry in reconciliation["all"]
+        if entry["medicine_name"] not in {
+            item.strip() for item in new_medicines
+        }
+    ]
+    all_medicines = [
+        entry["medicine_name"] for entry in reconciliation["all"]
+    ]
 
     patient_data = dict(patient)
 
     try:
         assessment = assessment_engine.assess(
-            all_medicines,
+            reconciliation["assessment_medicines"],
             patient_data
         )
 
@@ -155,6 +188,7 @@ def assess_prescription(patient_id):
             "previous_medications": previous_medicines,
             "new_medications": new_medicines,
             "combined_medications": all_medicines,
+            "medication_reconciliation": reconciliation,
             "clinical_review_required": True,
             "disclaimer": (
                 "Decision support only. Verify the patient's medication "
@@ -182,4 +216,74 @@ def assess_prescription(patient_id):
         db.rollback()
         return jsonify({
             "error": "Medication assessment failed"
+        }), 500
+
+
+@doctor_ai_bp.post("/patients/<int:patient_id>/assistant")
+def ask_doctor_assistant(patient_id):
+    db = get_db()
+
+    if not get_active_doctor():
+        return jsonify({"error": "Approved doctor access required"}), 403
+
+    assignment = db.execute("""
+        SELECT 1
+        FROM doctor_patient_assignments
+        WHERE doctor_id = ? AND patient_id = ?
+    """, (session["user_id"], patient_id)).fetchone()
+
+    if not assignment:
+        return jsonify({
+            "error": "Patient is not assigned to this doctor"
+        }), 403
+
+    data = request.get_json(silent=True) or {}
+    question = data.get("question", "")
+
+    if not isinstance(question, str) or not question.strip():
+        return jsonify({"error": "A question is required"}), 400
+    if len(question) > 2000:
+        return jsonify({"error": "Question is too long"}), 400
+
+    patient_record = build_patient_record(db, patient_id)
+    history = load_conversation(
+        db,
+        session["user_id"],
+        patient_id,
+        "doctor"
+    )
+
+    try:
+        answer = doctor_assistant.answer(
+            question.strip(),
+            patient_record,
+            conversation_history=history
+        )
+        history.extend([
+            {"role": "user", "content": question.strip()},
+            {
+                "role": "assistant",
+                "answer": answer.get("answer"),
+                "response_type": answer.get("response_type"),
+                "context": answer.get("context", {})
+            }
+        ])
+        save_conversation(
+            db,
+            session["user_id"],
+            patient_id,
+            "doctor",
+            history
+        )
+        audit_event(
+            "doctor_assistant_question",
+            target_id=patient_id,
+            target_type="patient"
+        )
+        db.commit()
+        return jsonify(answer)
+    except Exception:
+        db.rollback()
+        return jsonify({
+            "error": "Doctor assistant is temporarily unavailable"
         }), 500

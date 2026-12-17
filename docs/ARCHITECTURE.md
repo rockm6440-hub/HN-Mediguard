@@ -9,6 +9,8 @@
 - **AI and evidence services:** document parsing, clinical NLP, RxNorm
   normalization, DDInter interaction evidence, reference datasets and optional
   local language-model rewriting.
+- **Conversation context:** bounded, patient-scoped messages stored in SQLite
+  for patient and doctor assistants.
 - **Private document storage:** files are saved under Flask's instance directory
   with UUID names and a validated MIME type.
 
@@ -38,6 +40,11 @@ session and issues a fresh token.
    extraction as reviewed.
 8. A qualified clinician separately reviews the record.
 
+Extraction metadata includes source page, extraction method and actual OCR
+confidence when Tesseract supplies it. Native PDF text is not assigned a
+fabricated confidence. PDF pages, image dimensions and DOCX archive sizes are
+bounded.
+
 ## Medication safety workflow
 
 RxNorm normalizes medicine names to ingredients. DDInter evidence is checked
@@ -47,6 +54,11 @@ Missing evidence is reported as unknown and does not establish safety.
 The assessment engine adds unresolved-medicine, duplicate-ingredient and
 allergy findings. The explainability and visualization layers preserve source,
 severity, uncertainty and clinical-review requirements.
+
+Medication reconciliation keeps active, historical, discontinued and
+unverified entries separate. Only active and unverified entries are eligible for
+the current-pair interaction assessment. Historical/discontinued status remains
+a review aid until a clinician confirms it.
 
 ## AI assistant boundary
 
@@ -58,6 +70,17 @@ The model receives the verified response as the complete factual boundary.
 It cannot make a diagnosis, prescribe, add an interaction, recommend a dose or
 change treatment. If the model is unavailable, the deterministic answer is
 returned unchanged.
+
+Patient and doctor conversations use separate assistant roles and separate
+conversation rows. A doctor can load context only for an assigned patient.
+The patient can load only their own context. History is capped at 12 messages.
+
+## Laboratory trends
+
+The patient laboratory-trends endpoint reads only numeric laboratory values
+from that patient's saved structured records. Values are grouped by label and
+unit. The frontend chart is informational only and does not interpret normal
+ranges or diagnose disease.
 
 ## Audit and monitoring
 

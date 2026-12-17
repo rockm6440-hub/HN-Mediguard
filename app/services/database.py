@@ -71,6 +71,17 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS assistant_conversations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor_id INTEGER NOT NULL REFERENCES users(id),
+    patient_id INTEGER NOT NULL REFERENCES users(id),
+    assistant_role TEXT NOT NULL CHECK(assistant_role IN ('patient','doctor')),
+    messages_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(actor_id, patient_id, assistant_role)
+);
+
 CREATE INDEX IF NOT EXISTS idx_records_patient
 ON medical_records(patient_id);
 
@@ -79,6 +90,9 @@ ON medication_assessments(patient_id);
 
 CREATE INDEX IF NOT EXISTS idx_assignments_doctor
 ON doctor_patient_assignments(doctor_id);
+
+CREATE INDEX IF NOT EXISTS idx_assistant_conversations_actor
+ON assistant_conversations(actor_id, patient_id, assistant_role);
 """
 
 

@@ -5,6 +5,8 @@ from flask import Blueprint, request, jsonify, session
 
 from app.services.database import get_db
 from app.services.audit import audit_event
+from app.services.conversation import load_conversation, save_conversation
+from app.services.patient_record import build_patient_record
 from app.services.audit import audit_event
 from app.ai.nlp.patient_assistant import PatientAssistant
 
@@ -237,6 +239,60 @@ def assessments():
     ])
 
 
+@patient_bp.get("/laboratory-trends")
+def laboratory_trends():
+    if not require_patient():
+        return jsonify({"error": "Active patient access required"}), 403
+
+    rows = get_db().execute("""
+        SELECT id, structured_data, created_at
+        FROM medical_records
+        WHERE patient_id = ?
+        ORDER BY created_at ASC, id ASC
+    """, (session["user_id"],)).fetchall()
+
+    trends = []
+    for row in rows:
+        record = parse_json(row["structured_data"], {})
+        if not isinstance(record, dict):
+            continue
+
+        clinical = record.get("clinical_information", {})
+        if not isinstance(clinical, dict):
+            clinical = {}
+        structured = record.get("structured_record", {})
+        if not isinstance(structured, dict):
+            structured = {}
+
+        values = clinical.get("laboratory_values", [])
+        if not values:
+            values = structured.get("laboratory_values", [])
+
+        for item in values or []:
+            if not isinstance(item, dict):
+                continue
+            label = item.get("label")
+            value = item.get("value")
+            unit = item.get("unit")
+            if not label or value is None:
+                continue
+            try:
+                numeric_value = float(value)
+            except (TypeError, ValueError):
+                continue
+            trends.append({
+                "record_id": row["id"],
+                "created_at": row["created_at"],
+                "label": str(label),
+                "value": numeric_value,
+                "unit": unit,
+                "source_page": item.get("source_page"),
+                "source_text": item.get("source_text")
+            })
+
+    return jsonify(trends)
+
+
 @patient_bp.get("/assessments/<int:assessment_id>")
 def assessment_details(assessment_id):
     if not require_patient():
@@ -277,48 +333,45 @@ def ask_assistant():
         return jsonify({"error": "Question is too long"}), 400
 
     db = get_db()
-
-    latest = db.execute("""
-        SELECT assessment_json
-        FROM medication_assessments
-        WHERE patient_id = ?
-        ORDER BY created_at DESC, id DESC
-        LIMIT 1
-    """, (session["user_id"],)).fetchone()
-
-    profile = db.execute("""
-        SELECT allergies, medical_history
-        FROM patient_profiles
-        WHERE user_id = ?
-    """, (session["user_id"],)).fetchone()
-
-    recent_records = db.execute("""
-        SELECT structured_data
-        FROM medical_records
-        WHERE patient_id = ?
-        ORDER BY created_at DESC, id DESC
-        LIMIT 10
-    """, (session["user_id"],)).fetchall()
-
-    patient_record = {
-        "assessment": parse_json(
-            latest["assessment_json"], {}
-        ) if latest else {},
-        "records": [
-            parse_json(row["structured_data"], {})
-            for row in recent_records
-        ],
-        "allergies": [
-            item.strip()
-            for item in (profile["allergies"] or "").split(",")
-            if item.strip()
-        ] if profile else [],
-        "medical_history": profile["medical_history"] or ""
-        if profile else ""
-    }
+    patient_record = build_patient_record(db, session["user_id"])
+    history = load_conversation(
+        db,
+        session["user_id"],
+        session["user_id"],
+        "patient"
+    )
 
     try:
-        answer = assistant.answer(question.strip(), patient_record)
+        answer = assistant.answer(
+            question.strip(),
+            patient_record,
+            conversation_history=history
+        )
+        history.extend([
+            {
+                "role": "user",
+                "content": question.strip()
+            },
+            {
+                "role": "assistant",
+                "answer": answer.get("answer"),
+                "response_type": answer.get("response_type"),
+                "context": answer.get("context", {})
+            }
+        ])
+        save_conversation(
+            db,
+            session["user_id"],
+            session["user_id"],
+            "patient",
+            history
+        )
+        audit_event(
+            "patient_assistant_question",
+            target_id=session["user_id"],
+            target_type="patient"
+        )
+        db.commit()
         return jsonify(answer)
     except Exception:
         return jsonify({
