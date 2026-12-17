@@ -6,7 +6,10 @@
       "src": "index.py",
       "use": "@vercel/python",
       "config": {
-        "includeFiles": "data/**"
+        "includeFiles": [
+          "data/**",
+          "frontend/dist/**"
+        ]
       }
     },
     {
