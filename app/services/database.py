@@ -45,6 +45,9 @@ CREATE TABLE IF NOT EXISTS medical_records (
     extracted_text TEXT DEFAULT '',
     structured_data TEXT DEFAULT '{}',
     review_status TEXT DEFAULT 'pending',
+    storage_name TEXT,
+    mime_type TEXT,
+    file_size INTEGER,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -109,7 +112,10 @@ def init_db():
     migrations = {
         "review_notes": "TEXT NOT NULL DEFAULT ''",
         "reviewed_by": "INTEGER REFERENCES users(id)",
-        "reviewed_at": "TEXT"
+        "reviewed_at": "TEXT",
+        "storage_name": "TEXT",
+        "mime_type": "TEXT",
+        "file_size": "INTEGER"
     }
 
     for column, definition in migrations.items():
