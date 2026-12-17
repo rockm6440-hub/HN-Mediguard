@@ -6,11 +6,43 @@ from flask import Blueprint, request, jsonify, session
 from app.services.database import get_db
 from app.ai.assessment.engine import MedicationAssessmentEngine
 from app.ai.visualization.dashboard import MedicationDashboard
+from app.ai.drug_information.label_evidence import OpenFDALabelEvidence
+from app.ai.drug_information.dailymed_evidence import DailyMedEvidence
+from app.ai.drug_information.medlineplus_evidence import MedlinePlusEvidence
 
 doctor_ai_bp = Blueprint("doctor_ai", __name__)
 
 assessment_engine = MedicationAssessmentEngine()
 dashboard = MedicationDashboard()
+_reference_services = None
+
+
+def get_reference_services():
+    global _reference_services
+    if _reference_services is None:
+        _reference_services = (
+            OpenFDALabelEvidence(),
+            DailyMedEvidence(),
+            MedlinePlusEvidence()
+        )
+    return _reference_services
+
+
+def build_medicine_references(medicines):
+    try:
+        openfda, dailymed, medlineplus = get_reference_services()
+        references = {}
+        for medicine in medicines:
+            references[medicine] = {
+                "openfda_labels": openfda.search(medicine, limit=2),
+                "dailymed_labels": dailymed.search(medicine, limit=1),
+                "patient_education": medlineplus.search(medicine, limit=2)
+            }
+        return references
+    except (OSError, ValueError, TypeError):
+        # Interaction assessment remains available when an optional
+        # educational reference dataset cannot be loaded.
+        return {}
 
 
 def get_active_doctor():
@@ -113,10 +145,12 @@ def assess_prescription(patient_id):
         )
 
         visualization = dashboard.generate(assessment)
+        medicine_references = build_medicine_references(all_medicines)
 
         result = {
             "assessment": assessment,
             "visualization": visualization,
+            "medicine_reference_evidence": medicine_references,
             "previous_medications": previous_medicines,
             "new_medications": new_medicines,
             "combined_medications": all_medicines,
