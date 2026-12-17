@@ -248,7 +248,7 @@ class PatientAssistant:
             "disclaimer": PatientAssistant.DISCLAIMER
         }
 
-    def answer(self, question, patient_record):
+    def _answer_with_rules(self, question, patient_record):
         question = str(question or "").strip()
         lowered = question.casefold()
         assessment = patient_record.get("assessment", {})
@@ -441,3 +441,34 @@ class PatientAssistant:
             "a medicine, or confirm that a drug combination is safe.",
             "HN-MediGuard patient assistant", "general"
         )
+
+
+    def answer(self, question, patient_record):
+        """Use a local language model to explain verified application facts."""
+        response = self._answer_with_rules(question, patient_record)
+        try:
+            from app.ai.nlp.llm_gateway import MedicalLanguageModel
+            explanation = MedicalLanguageModel().explain(question, response)
+        except Exception:
+            explanation = None
+
+        if explanation:
+            response["answer"] = explanation
+            response["ai_mode"] = "local_medical_language_model"
+            response["ai_model"] = "configured local model"
+        else:
+            response["ai_mode"] = "evidence_grounded_fallback"
+            response["ai_model"] = None
+
+        response["explainability"] = {
+            "factual_basis": response.get("source"),
+            "generation_role": (
+                "The language model rewrites verified application findings; "
+                "it does not determine medication interactions or dosage."
+                if explanation else
+                "The evidence-grounded application response was used because "
+                "the local language model was not configured or unavailable."
+            ),
+            "clinical_review_required": True
+        }
+        return response
