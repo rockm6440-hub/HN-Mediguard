@@ -1,7 +1,9 @@
 
 import json
 
-from flask import Blueprint, request, jsonify, session
+from pathlib import Path
+
+from flask import Blueprint, request, jsonify, session, current_app, send_file
 
 from app.services.database import get_db
 
@@ -140,13 +142,41 @@ def patient_records(patient_id):
 
     rows = get_db().execute("""
         SELECT id, record_type, filename,
-               review_status, created_at
+               review_status, created_at,
+               (storage_name IS NOT NULL) AS has_original_file
         FROM medical_records
         WHERE patient_id = ?
         ORDER BY created_at DESC
     """, (patient_id,)).fetchall()
 
     return jsonify([dict(row) for row in rows])
+
+
+@doctor_bp.get("/records/<int:record_id>/document")
+def record_document(record_id):
+    if not require_doctor():
+        return jsonify({"error": "Approved doctor access required"}), 403
+
+    row = get_db().execute("""
+        SELECT r.filename, r.storage_name, r.mime_type
+        FROM medical_records r
+        JOIN doctor_patient_assignments a ON a.patient_id = r.patient_id
+        WHERE r.id = ? AND a.doctor_id = ?
+    """, (record_id, session["user_id"])).fetchone()
+
+    if not row:
+        return jsonify({"error": "Document not found or not assigned"}), 404
+    if not row["storage_name"]:
+        return jsonify({"error": "Original document is unavailable. The patient must upload it again."}), 404
+
+    path = Path(current_app.instance_path) / "medical_documents" / Path(row["storage_name"]).name
+    if not path.is_file():
+        return jsonify({"error": "Stored document is missing"}), 404
+
+    response = send_file(path, mimetype=row["mime_type"] or "application/octet-stream", as_attachment=False, download_name=row["filename"])
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @doctor_bp.get("/records/<int:record_id>")
@@ -263,9 +293,16 @@ def review_record(record_id):
     try:
         db.execute("""
             UPDATE medical_records
-            SET review_status = ?
+            SET review_status = ?, review_notes = ?,
+                reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP
             WHERE id = ?
-        """, (decision, record_id))
+        """, (decision, notes.strip(), session["user_id"], record_id))
+
+        db.execute("""
+            INSERT INTO medical_record_reviews
+                (record_id, doctor_id, decision, notes)
+            VALUES (?, ?, ?, ?)
+        """, (record_id, session["user_id"], decision, notes.strip()))
 
         db.execute("""
             INSERT INTO audit_logs (actor_id, action, target_id)
@@ -282,8 +319,7 @@ def review_record(record_id):
             "message": "Clinical review status updated",
             "record_id": record_id,
             "review_status": decision,
-            "notes_received": bool(notes.strip()),
-            "notice": "Review notes are not persisted in the current database schema."
+            "notes_saved": bool(notes.strip())
         })
 
     except Exception:
