@@ -187,7 +187,7 @@ class PatientAssistant:
             return self._reply(answer, "Latest saved medication assessment", "drug_interactions")
 
         if any(word in lowered for word in (
-            "dose", "dosage", "how much", "when should", "frequency", "how often", "take"
+            "dose", "dosage", "how much", "when should", "frequency", "how often"
         )):
             details = []
             for item in medicines:
