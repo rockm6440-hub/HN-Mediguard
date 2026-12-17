@@ -12,14 +12,17 @@ load_dotenv()
 def create_app():
     app = Flask(__name__)
 
+    # Vercel's function filesystem is temporary. This path allows an academic
+    # demo to boot, but data is NOT durable across cold starts/redeployments.
+    default_database = (
+        "/tmp/mediguard.db"
+        if os.getenv("VERCEL")
+        else str(Path(app.instance_path) / "mediguard.db")
+    )
+
     app.config.update(
-        # Never fall back to a predictable, publicly known session secret.
-        # Configure SECRET_KEY in the environment for persistent deployments.
         SECRET_KEY=os.getenv("SECRET_KEY") or os.urandom(32),
-        DATABASE=os.getenv(
-            "DATABASE_PATH",
-            str(Path(app.instance_path) / "mediguard.db")
-        ),
+        DATABASE=os.getenv("DATABASE_PATH") or default_database,
         MAX_CONTENT_LENGTH=20 * 1024 * 1024,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
