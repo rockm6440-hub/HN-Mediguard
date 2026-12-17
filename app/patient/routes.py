@@ -119,7 +119,8 @@ def records():
 
     rows = get_db().execute("""
         SELECT id, record_type, filename,
-               review_status, created_at
+               review_status, created_at,
+               (storage_name IS NOT NULL) AS has_original_file
         FROM medical_records
         WHERE patient_id = ?
         ORDER BY created_at DESC
@@ -232,10 +233,22 @@ def ask_assistant():
         WHERE user_id = ?
     """, (session["user_id"],)).fetchone()
 
+    recent_records = db.execute("""
+        SELECT structured_data
+        FROM medical_records
+        WHERE patient_id = ?
+        ORDER BY created_at DESC, id DESC
+        LIMIT 10
+    """, (session["user_id"],)).fetchall()
+
     patient_record = {
         "assessment": parse_json(
             latest["assessment_json"], {}
         ) if latest else {},
+        "records": [
+            parse_json(row["structured_data"], {})
+            for row in recent_records
+        ],
         "allergies": [
             item.strip()
             for item in (profile["allergies"] or "").split(",")

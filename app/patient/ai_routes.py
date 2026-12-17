@@ -1,7 +1,10 @@
 
 import json
+import uuid
+from pathlib import Path
 
-from flask import Blueprint, request, jsonify, session
+from flask import Blueprint, request, jsonify, session, current_app
+from werkzeug.utils import secure_filename
 
 from app.services.database import get_db
 from app.services.ai_service import MediGuardAI
@@ -36,12 +39,30 @@ def analyze_document():
             "error": "Upload a prescription or medical PDF/image"
         }), 400
 
-    content = uploaded.read()
+    safe_name = secure_filename(uploaded.filename)
+    extension = Path(safe_name).suffix.lower()
+    allowed = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+    if extension not in allowed:
+        return jsonify({"error": "Only PDF, PNG, JPG and WEBP files are supported"}), 400
+
+    content = uploaded.read(15 * 1024 * 1024 + 1)
+    if len(content) > 15 * 1024 * 1024:
+        return jsonify({"error": "File must be 15 MB or smaller"}), 413
 
     if not content:
         return jsonify({"error": "Uploaded file is empty"}), 400
 
+    valid_signature = (
+        (extension == ".pdf" and content.startswith(b"%PDF-")) or
+        (extension == ".png" and content.startswith(bytes([137, 80, 78, 71, 13, 10, 26, 10]))) or
+        (extension in {".jpg", ".jpeg"} and content.startswith(bytes([255, 216, 255]))) or
+        (extension == ".webp" and content.startswith(b"RIFF") and content[8:12] == b"WEBP")
+    )
+    if not valid_signature:
+        return jsonify({"error": "The file content does not match its extension"}), 400
+
     db = get_db()
+    stored_path = None
 
     try:
         profile = db.execute("""
@@ -61,6 +82,13 @@ def analyze_document():
             patient=patient_data
         )
 
+        storage_dir = Path(current_app.instance_path) / "medical_documents"
+        storage_dir.mkdir(parents=True, exist_ok=True)
+        storage_name = uuid.uuid4().hex + extension
+        stored_path = storage_dir / storage_name
+        stored_path.write_bytes(content)
+        mime_type = allowed[extension]
+
         cursor = db.execute("""
             INSERT INTO medical_records
             (
@@ -69,15 +97,21 @@ def analyze_document():
                 filename,
                 extracted_text,
                 structured_data,
-                review_status
+                review_status,
+                storage_name,
+                mime_type,
+                file_size
             )
-            VALUES (?, ?, ?, ?, ?, 'pending')
+            VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)
         """, (
             session["user_id"],
             "prescription",
-            uploaded.filename,
+            safe_name,
             result["document"].get("extracted_text", ""),
-            json.dumps(result, default=str)
+            json.dumps(result, default=str),
+            storage_name,
+            mime_type,
+            len(content)
         ))
 
         db.execute("""
@@ -113,10 +147,12 @@ def analyze_document():
 
     except ValueError as error:
         db.rollback()
+        if stored_path and stored_path.exists(): stored_path.unlink()
         return jsonify({"error": str(error)}), 400
 
     except Exception:
         db.rollback()
+        if stored_path and stored_path.exists(): stored_path.unlink()
         return jsonify({
             "error": "Document analysis failed. Please check the file and try again."
         }), 500

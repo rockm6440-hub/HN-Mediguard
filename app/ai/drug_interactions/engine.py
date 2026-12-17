@@ -5,6 +5,7 @@ from itertools import combinations, product
 
 from app.ai.drug_interactions.normalizer import get_rxnorm_normalizer
 
+
 class DrugInteractionEngine:
 
     def __init__(self, data_dir="data/raw/ddi", use_rxnorm=True):
@@ -18,7 +19,13 @@ class DrugInteractionEngine:
         )
 
         self.data = pd.concat(
-            [pd.read_csv(file) for file in files],
+            [
+                pd.read_csv(
+                    file,
+                    usecols=["Drug_A", "Drug_B", "Level"]
+                )
+                for file in files
+            ],
             ignore_index=True
         )
 
@@ -30,21 +37,17 @@ class DrugInteractionEngine:
         self.data["Drug_A"] = (
             self.data["Drug_A"].astype(str).str.strip().str.casefold()
         )
-
         self.data["Drug_B"] = (
             self.data["Drug_B"].astype(str).str.strip().str.casefold()
         )
-
         self.data["Level"] = (
             self.data["Level"].astype(str).str.strip().str.title()
         )
 
-        self.data["pair"] = self.data.apply(
-            lambda row: tuple(sorted(
-                (row["Drug_A"], row["Drug_B"])
-            )),
-            axis=1
-        )
+        # Sort each medicine pair without creating a Pandas Series per row.
+        pairs = self.data[["Drug_A", "Drug_B"]].to_numpy(dtype=str)
+        pairs.sort(axis=1)
+        self.data["pair"] = list(map(tuple, pairs))
 
         self.evidence = (
             self.data.groupby("pair")
@@ -57,13 +60,14 @@ class DrugInteractionEngine:
             .reset_index()
         )
 
-        self.lookup = {
-            row["pair"]: row
-            for _, row in self.evidence.iterrows()
-        }
+        # Build the lookup directly from columns instead of iterrows().
+        records = self.evidence[
+            ["severity_labels", "evidence_count"]
+        ].to_dict("records")
+
+        self.lookup = dict(zip(self.evidence["pair"], records))
 
     def resolve_medicine(self, medicine):
-
         original = str(medicine).strip()
 
         if not original:
@@ -83,12 +87,10 @@ class DrugInteractionEngine:
             }
 
         result = self.normalizer.normalize(original)
-
         ingredients = []
 
         if result.get("status") == "matched":
             for item in result.get("ingredients", []):
-
                 if isinstance(item, dict):
                     name = item.get("name")
                 else:
@@ -117,7 +119,6 @@ class DrugInteractionEngine:
         }
 
     def check_interactions(self, medications):
-
         if isinstance(medications, str):
             medications = [medications]
 
@@ -155,12 +156,10 @@ class DrugInteractionEngine:
 
         # Compare verified ingredient pairs.
         for first, second in combinations(valid, 2):
-
             for ingredient_a, ingredient_b in product(
                 first["ingredients"],
                 second["ingredients"]
             ):
-
                 if ingredient_a == ingredient_b:
                     continue
 

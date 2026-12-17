@@ -1,76 +1,80 @@
-# HN-Mediguard — Project Progress
+# HN-MediGuard — Project Progress
 
-Last updated: 2026-12-16
+Last updated: 2026-12-17
 Repository: https://github.com/rockm6440-hub/HN-Mediguard
+Working branch: `feature/complete-role-workspaces`
 Development environment: GitHub Codespaces
 
 ## Project objective
 
-Build the multi-modal AI-based polypharmacy management and clinical decision-support system described in the project's four-page plan. The system is intended to support clinicians by organizing medication evidence, patient context, potential interactions, explainable findings, and review workflows. It must not independently diagnose, prescribe, or declare a medication combination safe.
+Build a multimodal medical-management and medication-safety decision-support system that organizes patient records, identifies potential medication risks, explains traceable evidence and supports clinician review. The system must not independently diagnose, prescribe or declare a medication combination safe.
 
-## Source-of-truth workflow
+## Current implementation status
 
-- Work in small, reviewable phases.
-- Inspect existing code before replacing it; preserve working functionality and data.
-- Record every meaningful change, test result, known issue, and next action in this file.
-- Never commit secrets, patient-identifiable data, or private datasets.
-- Treat model output as decision support requiring qualified clinical review.
-- Do not claim a test passed unless it was actually run.
+| Area | Current status |
+|---|---|
+| React + TypeScript role workspaces | Implemented |
+| Flask backend and SQLite persistence | Implemented |
+| Patient/doctor/admin authentication and role restrictions | Implemented; security review still required |
+| Patient profiles and medical history | Implemented |
+| PDF/image upload and text extraction | Implemented; OCR quality evaluation pending |
+| Structured medicine extraction | Implemented; accuracy evaluation pending |
+| RxNorm normalization and DDInter interaction engine | Implemented; clinical benchmark evaluation pending |
+| Allergy and unresolved-medicine flags | Implemented |
+| Doctor assigned-patient medication assessment | Implemented with OpenFDA, DailyMed and MedlinePlus evidence in the response |
+| Doctor record viewing, review notes and audit events | Implemented |
+| Patient record-grounded conversational assistant | Implemented as deterministic intent-based assistant |
+| Patient medicine education | Added local MedlinePlus/OpenFDA/DailyMed reference retrieval |
+| Dosage explanation | Shows extracted prescription details and may append general product-label references; not individualized dose calculation |
+| Disease identification | Reports documented conditions only; no symptom-based diagnosis |
+| Visualization and explainability | Implemented; clinical usefulness review pending |
+| CI workflow | Added for backend tests, frontend lint and frontend production build; latest run must finish successfully |
+| Submission README and safety/validation documentation | Added |
+| Independent clinical validation | Not completed |
 
-## Phase status
+## Evidence datasets
 
-| Phase | Scope | Status |
-|---|---|---|
-| 1 | Repository audit, Codespaces foundation, configuration and setup documentation | In progress |
-| 2 | Data model and database design/migrations | Not started |
-| 3 | Backend API, authentication and role permissions | Existing baseline; audit pending |
-| 4 | React frontend foundation and API integration | Existing baseline; audit pending |
-| 5 | Doctor portal and clinical workflows | Existing baseline; audit pending |
-| 6 | Patient portal, medication tracker and appointments | Existing baseline; audit pending |
-| 7 | Medication safety rules and evidence services | Existing baseline; validation pending |
-| 8 | Multimodal AI: clinical text + graph learning | Not verified; implementation pending |
-| 9 | Explainability and traceable evidence | Existing baseline; validation pending |
-| 10 | Risk-aware recommendation support | Not verified; implementation pending |
-| 11 | Integration, security, clinical-safety and regression tests | Not started |
-| 12 | Documentation, deployment and final verification | Not started |
+- DDInter interaction evidence and RxNorm normalization assets are included in the repository.
+- Processed OpenFDA label evidence: 987 records.
+- Processed DailyMed label evidence: 5 records.
+- Processed MedlinePlus topics: 2,033 records.
 
-## Initial repository audit (2026-12-16)
+The evidence services are used by document analysis. The patient assistant now also retrieves reference evidence for medicine-education questions and general product-label context for dosage explanations. Local dataset size does not establish completeness, freshness or clinical accuracy.
 
-### Confirmed from source files
-- Backend entry point: `run.py`; application factory: `app.create_app()`.
-- Backend framework currently is Flask, not FastAPI.
-- Current persistence layer in `app/services/database.py` uses SQLite, not MySQL.
-- Existing database tables include users, patient profiles, doctor profiles, doctor-patient assignments, medical records, medication assessments, audit logs, and clinical review records.
-- Authentication uses Flask sessions and Werkzeug password hashing; registration supports patient and doctor roles with pending approval.
-- Existing AI modules include medication assessment, DDInter-based interaction lookup, RxNorm normalization, document reading/understanding, drug-information evidence, NLP, explainability and visualization.
-- Frontend is React + TypeScript + Vite. Its package manifest includes Tailwind CSS and Recharts.
-- Existing tests are present under `tests/unit` and `tests/integration`.
-- Root `requirements.txt` is currently empty.
-- `.gitignore` already excludes `.env`, virtual environments, Python caches and the Flask `instance/` directory.
-- Existing dataset audit report records 222,383 DDInter rows across eight CSV files, with 62,148 exact duplicate rows and 160,235 unique unordered pairs.
+## Verification record
 
-### Important gaps / decisions
-- The four-page plan requires a multimodal GNN + clinical-text architecture. The presence of a `models/` folder or metrics report alone does not prove that a trained, integrated GNN/BERT pipeline exists. This must be inspected in the AI phase.
-- MySQL is not implemented in the current database service. Do not silently switch databases in Phase 1; first map current queries and migrations, then plan a safe migration with data preservation.
-- No test suite has been executed in this audit. Test status is therefore **not run**, not passed.
-- The current local run entry point enables Flask debug mode; production configuration must be handled separately before deployment.
-- Never interpret an absent interaction record as evidence of safety.
+- Earlier Codespaces run: 44 Python tests passed.
+- Earlier frontend production build: passed.
+- Patient-assistant evidence retrieval and ambiguity-handling tests have since been added.
+- Patient-assistant intent routing and dosage-reference behavior have since changed.
+- **The latest commits have not yet been re-run in the developer's Codespaces environment.**
+- GitHub Actions CI has been added; check the run for the current branch before submission.
 
-## Phase 1 changes
+Do not report the earlier 44-test result as verification of the new commits.
 
-- [ ] Add Codespaces development-container configuration.
-- [ ] Add a safe `.env.example` containing placeholders only.
-- [ ] Populate and verify Python dependency requirements from actual imports.
-- [ ] Document local/Codespaces setup and run commands.
-- [ ] Run backend tests and frontend lint/build in Codespaces.
-- [ ] Record actual results and commit Phase 1.
+## Required before academic submission
 
-## Current next action
+1. Pull the latest branch and run the full backend test suite.
+2. Run Python compilation, frontend build and frontend lint.
+3. Confirm GitHub Actions is green.
+4. Perform manual end-to-end checks for patient upload, patient chat, doctor assessment, assigned-patient access, document opening and review notes.
+5. Use synthetic demo accounts and synthetic medical documents.
+6. Capture genuine screenshots and record the exact commit hash used for the submission.
+7. Include test results, known limitations and the validation plan in the report.
 
-Open this repository in GitHub Codespaces, install the documented dependencies, and run the existing tests/build. Then complete the dependency audit and only add verified dependencies to `requirements.txt`.
+## Clinical validation boundary
+
+Passing software tests is not clinical validation. Before real-world clinical use, obtain qualified clinician/pharmacist review, create a reference dataset, measure extraction and interaction performance, assess false negatives, test dosage evidence against original prescriptions, and complete privacy/security/usability evaluation. Until then, describe HN-MediGuard as **software-tested academic decision support**, not as a clinically validated diagnostic or prescribing system.
 
 ## Change log
 
-### 2026-12-16
-- Inspected repository README, backend application factory, SQLite database service, authentication routes, medication assessment engine, DDInter interaction engine, RxNorm normalizer, frontend package manifest, Vite configuration, TypeScript configuration, and dataset audit report.
-- No source code or existing database files have been modified by this audit.
+### 2026-12-17
+- Added patient-assistant retrieval of local medicine education evidence from MedlinePlus and label evidence from OpenFDA/DailyMed.
+- Added cautious general product-label context to dosage explanations while retaining extracted prescription instructions as the only patient-record dosage details.
+- Added tests for evidence-grounded medicine education, ambiguous medicine questions and doctor evidence aggregation.
+- Added general medicine reference evidence to doctor medication assessments.
+- Replaced the predictable Flask development session-secret fallback with a random per-process fallback; deployments must configure a persistent SECRET_KEY.
+- Added frontend lint to the CI workflow.
+- Added GitHub Actions workflow for backend tests and frontend production build.
+- Replaced the short README with architecture, setup, test, dataset and limitation documentation.
+- Added clinical safety and validation requirements.
